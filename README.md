@@ -1,10 +1,25 @@
-<div align="center"> <h1 style="font-size: 2.5em; font-weight: bold; margin-bottom: 8px;">
-     CForge
+<div align="center">
+  <h1 style="font-size: 2.5em; font-weight: bold; margin-bottom: 8px;">
+    CForge
   </h1>
 
 [![C++ Compiler CI & Test Suite](https://github.com/NightProgrammer1/C-compiler/actions/workflows/test.yml/badge.svg)](https://github.com/NightProgrammer1/C-compiler/actions/workflows/test.yml)
 
 </div>
+
+## Table of Contents
+
+---
+
+- [About](#about)
+- [Supported Language Subset](#supported-language-subset)
+- [Roadmap](#roadmap)
+- [Source Code Example](#source-code-example)
+- [Usage & CLI Flags](#usage-cli-flags)
+
+---
+
+### About
 
 > **CForge** is an experimental Linux C compiler inspired by GCC. Its multi-stage pipeline includes:
 >
@@ -41,6 +56,18 @@
 * **Compiler Optimizations**
 
 * **Constant Folding:** Compile-time evaluation of constant expressions to reduce runtime overhead
+
+---
+
+### Roadmap
+
+- [ ] Adding more keywords such as `switch`, `typedef`, & `sizeof`
+
+- [ ] Adding the ternary operator
+
+- [ ] Pratical Optimization & IR Polish (`Dead code & unreachable block cleanup` )
+
+- [ ] Implementing `Structs` & `User-Defined Aggregates`
 
 ---
 
@@ -93,7 +120,7 @@ cf input.c
 cf input.c -o custom_output
 # Print the generated Abstract Syntax Tree (AST) and exit early
 cf input.c --print-ast
-# Print the generated Three code address(TAC), IR Lowered Tree and exit early
+# Print the generated Three-Address Code (TAC), IR Lowered Tree and exit early
 cf input.c --print-tac
 # Print the generated x86-64 assembly during compilation
 cf input.c --print-assembly
