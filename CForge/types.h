@@ -1,5 +1,5 @@
 #pragma once
-#include "tokenization.h"
+#include "token.h"
 #include <variant>
 #include <memory>
 #include <assert.h>
@@ -77,6 +77,10 @@ struct Type {
 			return IntegerRank::Short;
 		case Type::Kind::Int:
 			return IntegerRank::Int;
+		case Type::Kind::Long:
+			return IntegerRank::Long;
+		case Type::Kind::LongLong:
+			return IntegerRank::LongLong;
 		default:
 			return IntegerRank::Int; // Fallback or non-integer type
 		}
@@ -135,6 +139,8 @@ struct Type {
 			return 1;
 		case Type::Kind::Float:
 			return 4;
+		case Type::Kind::Long:
+		case Type::Kind::LongLong:
 		case Type::Kind::Double:
 		case Type::Kind::Pointer:
 			return 8;
@@ -202,6 +208,10 @@ inline std::string Type::ToString() const {
 		return sign_prefix + "char";
 	case Type::Kind::Int:
 		return sign_prefix + "int";
+	case Type::Kind::Long:
+		return sign_prefix + "long";
+	case Type::Kind::LongLong:
+		return sign_prefix + "long long";
 	case Type::Kind::Short:
 		return sign_prefix + "short";
 	case Type::Kind::Bool:
@@ -245,17 +255,14 @@ inline QualifiedType QualifiedType::MakeArray(const QualifiedType& elem, size_t 
 inline std::shared_ptr<Type> Type::GetCommonType(const std::shared_ptr<Type>& lhs, const std::shared_ptr<Type>& rhs) {
 	if (!lhs || !rhs) return nullptr;
 
-	// 1. Exact match check
-	if (*lhs == *rhs) {
-		return lhs;
-	}
+	
 
-	// 2. Floating-point promotion (Float always wins over integers)
+	// 1. Floating-point promotion (Float always wins over integers)
 	if (lhs->kind == Kind::Float || rhs->kind == Kind::Float) {
 		return MakeFloat();
 	}
 
-	// 3. Pointer Arithmetic Rules
+	// 2. Pointer Arithmetic Rules
 	// Pointer + Int -> Pointer
 	if (lhs->kind == Kind::Pointer && (rhs->kind == Kind::Int || rhs->kind == Kind::Short || rhs->kind == Kind::Char)) return lhs;
 	if ((lhs->kind == Kind::Int || lhs->kind == Kind::Short || lhs->kind == Kind::Char) && rhs->kind == Kind::Pointer) return rhs;
@@ -273,7 +280,7 @@ inline std::shared_ptr<Type> Type::GetCommonType(const std::shared_ptr<Type>& lh
 		return MakePointer(rhs->element.base_type);
 	}
 
-	// 4. Integer Promotions (Types smaller than int promote to int)
+	// 3. Integer Promotions (Types smaller than int promote to int)
 
 	bool lhs_unsigned = !lhs->is_signed;
 	bool rhs_unsigned = !rhs->is_signed;
@@ -311,6 +318,10 @@ inline std::shared_ptr<Type> Type::GetCommonType(const std::shared_ptr<Type>& lh
 		return MakeInt(false);
 	}
 
+
+	if (*lhs == *rhs) {
+		return lhs;
+	}
 	return nullptr;
 }
 
@@ -349,8 +360,8 @@ struct Declarator
 
 struct ParsedType
 {
-	QualifiedType type;
-	Declarator declarator;
+	std::vector<QualifiedType> type;
+	std::vector<Declarator> declarators;
 };
 
 //--------------------------------------------------------------------------------------------------------------//
@@ -602,7 +613,21 @@ namespace TypeInfo {
 	}
 
 	inline bool IsInteger(const QualifiedType& qt) {
-		return qt.base_type && qt.base_type->kind == Type::Kind::Int;
+		if (!qt.base_type) {
+			return false;
+		}
+
+		switch (qt.base_type->kind) {
+		case Type::Kind::Bool:
+		case Type::Kind::Char:
+		case Type::Kind::Short:
+		case Type::Kind::Int:
+		case Type::Kind::Long:
+		case Type::Kind::LongLong:
+			return true;
+		default:
+			return false;
+		}
 	}
 
 	inline bool IsScalar(const QualifiedType& qt) {
@@ -679,6 +704,10 @@ namespace TypeInfo {
 			return prefix + "short";
 		case Type::Kind::Int:
 			return prefix + "int";
+		case Type::Kind::Long:
+			return prefix + "long";
+		case Type::Kind::LongLong:
+			return prefix + "long long";
 		case Type::Kind::Bool:
 			return prefix + "bool";
 		case Type::Kind::Float:

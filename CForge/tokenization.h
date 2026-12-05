@@ -1,97 +1,8 @@
 #pragma once
-#include <string>
 #include <vector>
 #include <unordered_map>
 #include <optional>
-
-enum class TokenType 
-{
-    exit,
-    _return,
-    _identifier,
-    comment,
-    semicolon,
-    comma,
-    int_literal,
-    float_literal,
-    open_paren,
-    close_paren,
-    equal,
-    plus_equal,
-    sub_equal,
-    star_equal,
-    div_equal,
-    increment,
-	pre_increment,
-    post_increment,
-    decrease,
-    pre_decrement,
-    post_decrement,
-
-    plus,
-    sub,
-    star,
-    div,
-
-
-
-
-    _int,
-    _char,
-    _void,
-    _short,
-    _bool,
-    _float,
-    _double,
-    _const,
-    _static,
-    _volatile,
-    _signed,
-    _unsigned,
-    _long,
-
-
-    open_brace,
-    close_brace,
-    open_bracket,
-    close_bracket,
-    _if,
-    _else,
-    _while,
-    _for,
-    _break,
-    _continue,
-
-    true_literal,
-    false_literal,
-    _char_literal,
-    less,
-    greater,
-    equal_equal,
-    greater_equal,
-    less_equal,
-    not_equal,
-    negate,
-    _or,
-    _and,
-    _not,
-
-
-
-	func,
-	ampersand,
-	_NULL
-};
-
-
-struct Token
-{
-	TokenType type;
-	std::string value;
-	int line;
-
-};
-
+#include "token.h"
 
 
 
@@ -110,15 +21,13 @@ public:
             }
             return content.at(_currentIndex + i);
             };
-
         auto GetChar = [&content, &_currentIndex]() {
             return content.at(_currentIndex++);
             };
+
         while (PeekChar().has_value())
         {
             char c = PeekChar().value();
-
-            
 
             if (isalpha(c) || c == '_')
             {
@@ -128,9 +37,7 @@ public:
                     (isalnum(PeekChar().value()) || PeekChar().value() == '_'))
                 {
                     identifier += GetChar();
-
                 }
-
 				auto it = Tokenizer::keywords.find(identifier);
 				if (it != Tokenizer::keywords.end()) {
 					tokens.push_back({ it->second, identifier, lineCount });
@@ -300,6 +207,10 @@ public:
                 tokens.push_back({  TokenType::close_brace, "}", lineCount });
                 _currentIndex++;
             }
+            else if (c == ':') {
+                tokens.push_back({ TokenType::colon, ":", lineCount });
+                _currentIndex++;
+            }
             else if (c == '<')
             {
                 _currentIndex++;
@@ -356,8 +267,15 @@ public:
                     continue;
                 }
                 else { tokens.push_back({ TokenType::_not, "!" , lineCount }); }
-                }
+            }
+          
+            else
+            {
+                std::cerr << "Operator: '" << c << "' not supported" << std::endl;
+                exit(EXIT_FAILURE);
+            }
         }
+
 
         _currentIndex = 0;
         return tokens;
@@ -434,7 +352,11 @@ public:
 	{ "signed", TokenType::_signed },
 	{ "unsigned", TokenType::_unsigned },
 	{ "long", TokenType::_long },
+    {"switch", TokenType::_switch},
+    { "case", TokenType::_case },
+    { "default", TokenType::_default },
+    {"typedef", TokenType::_typedef},
+    {"sizeof", TokenType::_sizeof}
 
-
-		};
+	};
 };

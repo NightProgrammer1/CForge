@@ -29,43 +29,71 @@ private:
 
         return fixed_stream;
     }
-   
+    MachineOperand ExtendOperand(
+        const MachineOperand& src,
+        Memory::OperandSize targetSize,
+        std::vector<MachineInstruction>& fixed_stream)
+    {
+        if (src.size == targetSize)
+            return src;
 
-    MachineInstruction FixBinaryOp(const MachineInstruction& machIns, std::vector<MachineInstruction>& fixed_stream)
+        auto scratch = MachineOperand::PhysicalReg(SCRATCH, targetSize);
+
+        Move(scratch, src, targetSize, fixed_stream);
+
+        return scratch;
+    }
+
+    MachineInstruction FixBinaryOp(
+        const MachineInstruction& machIns,
+        std::vector<MachineInstruction>& fixed_stream)
     {
         MachineInstruction newIns(machIns);
         auto& dst = newIns.operands[0];
         auto& left = newIns.operands[1];
         auto& right = newIns.operands[2];
-        //prevents dst being overwritten if dst and right are the same
-        if (SameOperand(dst, right))
-        {
-            //if its already a register no need to save the value we can do the addition directly
-            if (right.kind == MachineOperand::Kind::PhysicalReg)
-            {
 
+        MachineOperand scratch = MachineOperand::PhysicalReg(SCRATCH, dst.size);
+
+        bool rightSavedInScratch = false;
+        if (SameOperand(dst, right) && !SameOperand(right, scratch))
+        {
+            Move(scratch, right, dst.size, fixed_stream);
+            right = scratch;
+            rightSavedInScratch = true;
+        }
+
+        MachineOperand extLeft = ExtendOperand(left, dst.size, fixed_stream);
+        if (!SameOperand(dst, extLeft))
+        {
+            if (dst.kind == MachineOperand::Kind::StackSlot &&
+                extLeft.kind == MachineOperand::Kind::StackSlot)
+            {
+                Move(scratch, extLeft, dst.size, fixed_stream);
+                Move(dst, scratch, dst.size, fixed_stream);
             }
             else
             {
-                Move(MachineOperand::PhysicalReg(SCRATCH), left, dst.size, fixed_stream);
-                left = MachineOperand::PhysicalReg(SCRATCH);
+                Move(dst, extLeft, dst.size, fixed_stream);
             }
         }
-        else if (left.kind == MachineOperand::Kind::StackSlot && right.kind == MachineOperand::Kind::StackSlot)
+
+        if (!rightSavedInScratch)
         {
-            Move(MachineOperand::PhysicalReg(SCRATCH), left, dst.size, fixed_stream);
-            Move(dst, MachineOperand::PhysicalReg(SCRATCH), dst.size, fixed_stream);
-            left = right;
-        }
-        else
-        {
-            Move(dst, left, dst.size, fixed_stream);
-            left = right;
+            right = ExtendOperand(right, dst.size, fixed_stream);
         }
 
+        if (dst.kind == MachineOperand::Kind::StackSlot &&
+            right.kind == MachineOperand::Kind::StackSlot)
+        {
+            Move(scratch, right, dst.size, fixed_stream);
+            right = scratch;
+        }
+
+        // In two-address form 'newIns' operates on (dst, right)
+        left = right;
         return newIns;
     }
-
     void FixInstruction(const MachineInstruction& machIns, std::vector<MachineInstruction>& fixed_stream)
     {
         using namespace Memory;
@@ -242,14 +270,14 @@ private:
 		{
 			move.opcode = MachineOpcode::MOVSXD;
 		}
-		else if (dst.size >= Memory::OperandSize::Dword && src.size <= Memory::OperandSize::Word  && !src.isUnsigned && src.kind != MachineOperand::Kind::Immediate)
+		else if (dst.size >= Memory::OperandSize::Dword && src.size <= Memory::OperandSize::Word  && src.kind != MachineOperand::Kind::Immediate)
 		{
-			move.opcode = MachineOpcode::MOVSX;
+            if (!src.isUnsigned) {
+                move.opcode = MachineOpcode::MOVSX;
+            }
+            move.opcode = MachineOpcode::MOVZX;
 		}
-		else if (dst.size >= Memory::OperandSize::Dword && src.size <= Memory::OperandSize::Word && src.isUnsigned  && src.kind != MachineOperand::Kind::Immediate)
-		{
-			move.opcode = MachineOpcode::MOVZX;
-		}
+		
 		else {
 			move.opcode = MachineOpcode::MOV;
 		}

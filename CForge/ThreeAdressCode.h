@@ -266,8 +266,21 @@ private:
 				tacLowering->Emit(TACJump{jump.label});
 
 			}
+			void operator()(IRRelationalCJump& jump)
+			{
+				tacLowering->Emit(TACRelationalCJump{
+							Invert(jump.op),
+							jump.left,
+							jump.right,
+							jump.labelFalse
+					});
+
+			}
+
+			
 			void operator()(IRStatementCJump& cjump)
 			{
+				//If the condition is a binary expr it transform the cjump to a relational cjump
 				if (auto binop = std::get_if<IRExprBinop>(&cjump.cond->expr)) {
 
 					if (binop->IsRelational()) {

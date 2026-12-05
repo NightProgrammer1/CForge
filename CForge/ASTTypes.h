@@ -163,6 +163,16 @@ struct NodeStatementExpr
 {
 	NodeExpr* expr = nullptr;
 };
+
+struct NodeStamentSwitch {
+	struct CaseClause {
+		NodeExpr* integerExpr = nullptr; // Each clause has a constant integer expr, if nullptr it is a default case
+		std::vector<NodeStatement*> statements; // And a list of statements
+	};
+
+	NodeExpr* condition = nullptr;
+	std::vector<CaseClause> cases;
+};
 struct NodeStatementReturn
 {
 	NodeExpr* expr = nullptr;
@@ -196,8 +206,9 @@ struct NodeStatement
 		NodeStatementBreak, // 5
 		NodeStatementContinue, // 6
 		NodeStatementExpr, // 7
-		NodeStatementReturn, // 8
-		NodeStatementAssignment // 9
+		NodeStamentSwitch, // 8
+		NodeStatementReturn, // 9
+		NodeStatementAssignment // 10
 	> stat;
 };
 
@@ -217,8 +228,14 @@ struct NodeFunction
 	size_t stack_size = 0;
 };
 
+struct NodeTypedef {
+	std::string alias;
+	QualifiedType targetType;
+};
+
+
 struct NodeTopLevel {
-	std::variant<NodeFunction*, NodeStatementVar*> decl;
+	std::variant<NodeFunction*, NodeStatementVar*, NodeTypedef*> decl;
 };
 
 struct NodeProg {

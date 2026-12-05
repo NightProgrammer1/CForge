@@ -1,9 +1,9 @@
 #pragma once
 #include "types.h"
-#include "tokenization.h"
+#include "token.h"
 #include <unordered_map>
 #include <cassert>
-
+#include <algorithm>
 
 struct Scope
 {
@@ -64,6 +64,9 @@ public:
             }
             std::optional<ConstValue> operator()(const NodeExprUnary& un) {
 
+                if (un.op == TokenType::_sizeof) {
+                    return ConstValue{ un.expr->type.Size() };
+                }
                 // Case 1: Taking the address of an array access (&arr[0])
                 if (un.op == TokenType::ampersand) {
 
@@ -216,15 +219,10 @@ public:
                         return std::nullopt;
                     }
 				}
-                auto result = EvaluateBlock(call.func->body.value(), env);
+                //auto result = EvaluateBlock(call.func->body.value(), env);
 
 				ExitScope(env);
-
-                if (result.status != EvalResult::Status::Return)
-                {
-                    return std::nullopt;
-                }
-                return result.value;
+                return std::nullopt;
 
             }
             std::optional<ConstValue> operator()(const NodeExprAssignment& assign) {
@@ -486,7 +484,9 @@ private:
             EvalResult operator()(const NodeStatementContinue&) {
                 return { EvalResult::Status::Continue };
             }
-           
+            EvalResult operator()(const NodeStamentSwitch& ret) {
+                return { EvalResult::Status::Continue };
+            }
         };
 
         return std::visit(Visitor{ env }, stat->stat);

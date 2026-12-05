@@ -509,7 +509,6 @@ private:
 
 	}
 
-
 	void GenerateBlock(const MachineBasicBlock& block, const MachineFunction& fnContext)
 	{
 		for (const auto& ins : block.instructions)

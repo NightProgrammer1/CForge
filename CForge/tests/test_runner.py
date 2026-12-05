@@ -25,7 +25,14 @@ TEST_EXPECTATIONS = {
     "nested_loops_break_continue.c": 10,
     "unary_not_single_variable.c": 10,
     "global_variables.c": 20,
-    "const_variables_array_initializer_and_pointers.c": 10
+    "const_variables_array_initializer_and_pointers.c": 10,
+    "switch_inside_while_statement.c": 43,
+    "default_first.c": 101,
+    "basic_alias_integers.c": 14,
+    "chained_typedef_plus_const.c": 17,
+    "pointer_typedef.c": 99,
+    "sizeof_plus_side_effect.c": 10,
+    "sizeof_inside_arithmetic.c": 6
 }
 
 GREEN = "\033[92m"

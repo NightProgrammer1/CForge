@@ -249,6 +249,7 @@ private:
 
 					IRExpr* oldTemp = irLowering->CreateTemp(typeSize);
 
+					oldTemp->type = un.expr->type;
 					IRExpr* stride = nullptr;
 					if (TypeInfo::IsPointer(un.expr->type)) {
 						size_t elementSize = TypeInfo::GetTypeSize(un.expr->type.base_type->element);
@@ -606,7 +607,50 @@ private:
 
 				irLowering->Emit(IRStatementMove{ dst, src });
 			}
-			
+			void operator()(NodeStamentSwitch& _switch) {
+				std::string endLabel = irLowering->GetFreshLabel("switch_end_");
+				std::string defaultLabel = irLowering->GetFreshLabel("switch_default_");
+					
+				irLowering->PushBreak(endLabel);
+				auto condVal = irLowering->LowerExpr(*_switch.condition);
+
+				// 1. Emit case dispatch tests and collect body labels
+				std::vector<std::string> caseBodyLabels;
+				caseBodyLabels.reserve(_switch.cases.size());
+
+				for (const auto& _case : _switch.cases) {
+
+					if (_case.integerExpr) { // Normal Case
+						auto caseVal = irLowering->LowerExpr(*_case.integerExpr);
+						std::string bodyLabel = irLowering->GetFreshLabel("switch_case_");
+						std::string nextCheckLabel = irLowering->GetFreshLabel("switch_next_");
+
+						irLowering->Emit(IRRelationalCJump{ RelationalOp::NotEqual, condVal, caseVal, bodyLabel });
+						irLowering->Emit(IRStatementLabel{ nextCheckLabel });
+
+						caseBodyLabels.push_back(std::move(bodyLabel));
+					}
+					else
+					{
+						irLowering->Emit(IRStatementJump{ defaultLabel });
+						caseBodyLabels.push_back(std::move(defaultLabel));
+					}
+				}
+
+				// Jump to default (or end) if no case matched
+
+				// Emit case bodies in source order (fallthrough works naturally)
+				for (size_t i = 0; i < _switch.cases.size(); ++i) {
+					irLowering->Emit(IRStatementLabel{ caseBodyLabels[i] });
+					for (auto* stat : _switch.cases[i].statements) {
+						irLowering->LowerStatement(*stat);
+					}
+				}
+				// irLowering->PopBreakTarget();
+				irLowering->Emit(IRStatementLabel{ endLabel });
+
+				irLowering->PopLoop();
+			}
 		} visitor{ this };
 
 		std::visit(visitor, stat.stat);
@@ -732,10 +776,16 @@ private:
 		continueLabels.push_back(start);
 		breakLabels.push_back(end);
 	}
-
+	void PushBreak(const std::string& _break) {
+		breakLabels.push_back(_break);
+	}
 	void PopLoop() {
-		continueLabels.pop_back();
-		breakLabels.pop_back();
+		if (!continueLabels.empty()) {
+			continueLabels.pop_back();
+		}
+		if (!breakLabels.empty()) {
+			breakLabels.pop_back();
+		}
 	}
 	void ParseGlobalVar(IRProgram& tree, const NodeStatementVar* var)
 	{

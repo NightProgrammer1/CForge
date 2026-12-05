@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <vector>
 #include <algorithm>
+#include "parser.h"
 #include "SemanticAnalyzer.h"
 #include "IRLowering.h"
 #include "ThreeAdressCode.h"

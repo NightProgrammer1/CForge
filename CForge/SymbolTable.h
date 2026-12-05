@@ -3,7 +3,7 @@
 #include <vector>
 #include <optional>
 #include <unordered_map>
-#include "parser.h"
+#include "ASTTypes.h"
 
 
 struct Symbol {

@@ -43,9 +43,11 @@
 
   * **Arrays:** Single and multi-dimensional arrays, array parameters, and pointers to arrays
 
+* **Type aliases (`typedef`):** Lexically scoped `typedef` declarations with block/outer shadowing, `const`/`volatile` qualifier merging, and pointer/array declarators
+
 * **Control Flow & Functions**
 
-  * **Branching:** Conditional execution with `if` and `else` blocks
+  * **Branching:** Conditional execution with if/else blocks and switch statements (with case and default labels and duplicate-checking validation)
 
   * **Iteration:** Stateful loops via `while` and `for` constructs
 
@@ -55,15 +57,17 @@
 
 * **Compiler Optimizations**
 
-* **Constant Folding:** Compile-time evaluation of constant expressions to reduce runtime overhead
+* **Constant Folding:** Compile-time evaluation of constant expressions to reduce runtime overhead (including `sizeof` constants)
 
 ---
 
 ### Roadmap
 
-- [ ] Adding more keywords such as `switch`, `typedef`, & `sizeof`
+- [x] Adding more keywords such as `switch`, `typedef`, & `sizeof`
 
 - [ ] Adding the ternary operator
+
+- [ ] Polishing types ( Adding and fixing implicit `conversion` such as implicitly converting function integer return types)
 
 - [ ] Pratical Optimization & IR Polish (`Dead code & unreachable block cleanup` )
 

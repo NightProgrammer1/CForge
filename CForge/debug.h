@@ -255,6 +255,9 @@ void PrintFunction(const NodeFunction& func, bool is_last_func)
 				PrintNode(assign.target, next_prefix, false);
 				PrintNode(assign.expr, next_prefix, true);
 			}
+			void operator()(const NodeStamentSwitch& _switch) const {
+				
+			}
 		} stmt_visitor{ func_prefix, is_last_stmt };
 
 		std::visit(stmt_visitor, statements[j]->stat);
