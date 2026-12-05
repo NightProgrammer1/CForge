@@ -11,62 +11,7 @@ public:
 
 	}
    
-	std::optional<NodeProg> ParseProgram()
-	{
-
-        EnterScope();
-		while (auto value = PeekToken()) {
-			if (IsFunctionDeclaration()) {
-                prog.items.push_back(NodeTopLevel{ ParseFunctions() });
-			}
-            else if (Match(TokenType::_typedef)) { //typedefs
-
-
-                auto baseSpec = ParseType();
-                std::vector<Declarator> decls = ParseDeclaratorList();
-                Consume(TokenType::semicolon);
-
-                for (auto& decl : decls)
-                {
-                    QualifiedType fullType = BuildType(*baseSpec, decl.modifier.get());
-                    RegisterTypedef(decl.name, fullType);
-
-                    auto typedefNode = _allocator->new_object<NodeTypedef>(NodeTypedef{
-                        decl.name,
-                        fullType
-                        });
-                    prog.items.push_back(NodeTopLevel{ typedefNode });
-                }
-            }
-			else { // Global variables
-                auto statement = ParseStat();
-                if (!statement.empty()) {
-					// Only variable declarations are allowed in global space
-                    if (statement.size() == 1) {
-                        if (auto stat = std::get_if<NodeStatementVar>(&statement.front()->stat)) {
-                            prog.items.push_back(NodeTopLevel{ stat });
-                        }
-                        else {
-                            std::cerr << "Compile-Time Error: Only variable declarations are allowed in global scope.\n";
-                            std::exit(EXIT_FAILURE);
-                        }
-					}
-					else {
-						std::cerr << "Compile-Time Error: Only variable declarations are allowed in global scope.\n";
-						std::exit(EXIT_FAILURE);
-					}
-				}
-                
-				else {
-					std::cerr << "Compile-Time Error: Invalid statement in global scope.\n";
-					std::exit(EXIT_FAILURE);
-				}
-			}
-		}
-
-        ExitScope();
-		return prog;
-	}
+	std::optional<NodeProg> ParseProgram();
 
 
 private:

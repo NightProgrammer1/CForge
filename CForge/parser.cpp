@@ -1,7 +1,7 @@
 #include "parser.h"
 
 
-inline NodeExpr* Parser::ParseTerm()
+ NodeExpr* Parser::ParseTerm()
 {
 	auto left = ParsePrefix();
 
@@ -26,7 +26,7 @@ inline NodeExpr* Parser::ParseTerm()
 	return left;
 }
 
-inline NodeExpr* Parser::ParseExpr()
+ NodeExpr* Parser::ParseExpr()
 {
 	auto left = ParseTerm();
 
@@ -52,7 +52,7 @@ inline NodeExpr* Parser::ParseExpr()
 	return left;
 }
 
-inline NodeExpr* Parser::ParseComparison()
+ NodeExpr* Parser::ParseComparison()
 {
 	auto left = ParseExpr();
 
@@ -81,7 +81,7 @@ inline NodeExpr* Parser::ParseComparison()
 	return left;
 }
 
-inline NodeExpr* Parser::ParseBoolean()
+ NodeExpr* Parser::ParseBoolean()
 {
 	auto left = ParseLogicalAnd();
 
@@ -103,7 +103,7 @@ inline NodeExpr* Parser::ParseBoolean()
 	return left;
 }
 
-inline NodeExpr* Parser::ParseLogicalAnd()
+ NodeExpr* Parser::ParseLogicalAnd()
 {
 	auto left = ParseComparison();
 
@@ -131,7 +131,7 @@ inline NodeExpr* Parser::ParseLogicalAnd()
 	return left;
 }
 
-inline NodeExpr* Parser::ParseLogicalOr()
+ NodeExpr* Parser::ParseLogicalOr()
 {
 	auto left = ParseLogicalAnd();
 
@@ -159,7 +159,7 @@ inline NodeExpr* Parser::ParseLogicalOr()
 	return left;
 }
 
-inline NodeExpr* Parser::ParseCompoundAssign()
+ NodeExpr* Parser::ParseCompoundAssign()
 {
 	auto left = ParseLogicalOr();
 
@@ -186,7 +186,7 @@ inline NodeExpr* Parser::ParseCompoundAssign()
 	return left;
 }
 
-inline NodeStatement* Parser::ParseWhileLoop()
+ NodeStatement* Parser::ParseWhileLoop()
 {
 	EnterScope();
 	NodeStatementWhile _while;
@@ -274,7 +274,7 @@ NodeStatement* Parser::ParseForLoop()
 	return _allocator->new_object<NodeStatement>(block);
 }
 
-inline std::vector<NodeStatement*> Parser::ParseVariableDeclaration()
+ std::vector<NodeStatement*> Parser::ParseVariableDeclaration()
 {
 
 	std::vector<NodeStatement*> statements;
@@ -321,7 +321,7 @@ inline std::vector<NodeStatement*> Parser::ParseVariableDeclaration()
 	
 }
 
-inline NodeExpr* Parser::ParseInitializerList()
+ NodeExpr* Parser::ParseInitializerList()
 {
 	NodeExprInitList list;
 	while (Match(TokenType::open_brace)) {
@@ -355,7 +355,7 @@ inline NodeExpr* Parser::ParseInitializerList()
 
 }
 
-inline std::vector<Parameter> Parser::ParseParameter()
+ std::vector<Parameter> Parser::ParseParameter()
 {
 	std::vector<Parameter> parameters;
 
@@ -509,7 +509,7 @@ bool Parser::IsFunctionDeclaration()
 }
 
 
-inline std::optional<Token> Parser::TryConsume(TokenType type)
+ std::optional<Token> Parser::TryConsume(TokenType type)
 {
 	if (!PeekToken() || PeekToken()->type != type) {
 		return {};
@@ -518,7 +518,7 @@ inline std::optional<Token> Parser::TryConsume(TokenType type)
 	return Consume(type);
 }
 
-inline std::optional<Token> Parser::PeekToken(int i) const
+ std::optional<Token> Parser::PeekToken(int i) const
 {
 	if (_currentIndex + i >= _tokens.size())
 	{
@@ -531,7 +531,7 @@ inline std::optional<Token> Parser::PeekToken(int i) const
 
 
 
-inline std::optional<Token> Parser::Consume(TokenType type)
+ std::optional<Token> Parser::Consume(TokenType type)
 {
 	if (!PeekToken().has_value()) { return{}; }
 	auto error = [&](const std::string& token) { if ((PeekToken().has_value() && PeekToken()->type != type)) {
@@ -602,18 +602,18 @@ inline std::optional<Token> Parser::Consume(TokenType type)
 	return  _tokens.at(_currentIndex++);
 }
 
-inline Token Parser::GetToken()
+ Token Parser::GetToken()
 {
 	return  _tokens.at(_currentIndex++);
 }
 
-inline void Parser::WrapModifier(std::unique_ptr<DeclaratorModifier>& existing_root, std::unique_ptr<DeclaratorModifier> new_outer)
+ void Parser::WrapModifier(std::unique_ptr<DeclaratorModifier>& existing_root, std::unique_ptr<DeclaratorModifier> new_outer)
 {
 	new_outer->child = std::move(existing_root);
 	existing_root = std::move(new_outer);
 }
 
-inline std::optional<QualifiedType> Parser::ParseType()
+ std::optional<QualifiedType> Parser::ParseType()
 {
 	QualifiedType base;
 	bool type_found = false;
@@ -799,7 +799,7 @@ inline std::optional<QualifiedType> Parser::ParseType()
 
 }
 
-inline Declarator Parser::ParseDeclarator()
+ Declarator Parser::ParseDeclarator()
 {
 	Declarator decl;
 
@@ -845,7 +845,7 @@ inline Declarator Parser::ParseDeclarator()
 	return decl;
 }
 
-inline Declarator Parser::ParseDirectDeclarator() {
+ Declarator Parser::ParseDirectDeclarator() {
 	Declarator decl;
 
 	// A. Primary: Identifier OR Parenthesized Group
@@ -884,7 +884,7 @@ inline Declarator Parser::ParseDirectDeclarator() {
 	return decl;
 }
 
-inline QualifiedType Parser::BuildType(const QualifiedType& base_type, const DeclaratorModifier* mod)
+ QualifiedType Parser::BuildType(const QualifiedType& base_type, const DeclaratorModifier* mod)
 {
 	if (!mod) return base_type;
 
@@ -899,7 +899,64 @@ inline QualifiedType Parser::BuildType(const QualifiedType& base_type, const Dec
 	return base_type;
 }
 
-NodeExpr* Parser::ParsePrimary()
+ std::optional<NodeProg> Parser::ParseProgram()
+ {
+
+	 EnterScope();
+	 while (auto value = PeekToken()) {
+		 if (IsFunctionDeclaration()) {
+			 prog.items.push_back(NodeTopLevel{ ParseFunctions() });
+		 }
+		 else if (Match(TokenType::_typedef)) { //typedefs
+
+
+			 auto baseSpec = ParseType();
+			 std::vector<Declarator> decls = ParseDeclaratorList();
+			 Consume(TokenType::semicolon);
+
+			 for (auto& decl : decls)
+			 {
+				 QualifiedType fullType = BuildType(*baseSpec, decl.modifier.get());
+				 RegisterTypedef(decl.name, fullType);
+
+				 auto typedefNode = _allocator->new_object<NodeTypedef>(NodeTypedef{
+					 decl.name,
+					 fullType
+					 });
+				 prog.items.push_back(NodeTopLevel{ typedefNode });
+			 }
+		 }
+		 else { // Global variables
+			 auto statement = ParseStat();
+			 if (!statement.empty()) {
+				 // Only variable declarations are allowed in global space
+				 if (statement.size() == 1) {
+					 if (auto stat = std::get_if<NodeStatementVar>(&statement.front()->stat)) {
+						 prog.items.push_back(NodeTopLevel{ stat });
+					 }
+					 else {
+						 std::cerr << "Compile-Time Error: Only variable declarations are allowed in global scope.\n";
+						 std::exit(EXIT_FAILURE);
+					 }
+				 }
+				 else {
+					 std::cerr << "Compile-Time Error: Only variable declarations are allowed in global scope.\n";
+					 std::exit(EXIT_FAILURE);
+				 }
+			 }
+
+			 else {
+				 std::cerr << "Compile-Time Error: Invalid statement in global scope.\n";
+				 std::exit(EXIT_FAILURE);
+			 }
+		 }
+	 }
+
+	 ExitScope();
+	 return prog;
+ }
+
+ NodeExpr* Parser::ParsePrimary()
 {
 	auto p = PeekToken();
 
@@ -1091,7 +1148,7 @@ NodeExpr* Parser::ParsePrefix()
 	return ParsePostfix();
 }
 
-inline NodeBlock Parser::ParseBlock()
+ NodeBlock Parser::ParseBlock()
 {
 
 	EnterScope();
@@ -1241,7 +1298,7 @@ NodeExpr* Parser::ParseExpression()
 	return lhs;
 }
 
-inline NodeStatement* Parser::ParseAssignmentOrExprStatement()
+ NodeStatement* Parser::ParseAssignmentOrExprStatement()
 {
 
 	auto expr = ParseExpression();
@@ -1264,7 +1321,7 @@ inline NodeStatement* Parser::ParseAssignmentOrExprStatement()
 	return _allocator->new_object<NodeStatement>(expr_stmt);
 }
 
-inline NodeStatement* Parser::ParseSwitch() {
+ NodeStatement* Parser::ParseSwitch() {
 	NodeStamentSwitch _switch;
 	NodeBlock _default;
 	bool hasDefault = false;
@@ -1439,9 +1496,9 @@ NodeStatement* Parser::ParseIf()
 	return _allocator->new_object<NodeStatement>(_if);
 }
 
-inline bool Parser::Advance() { if (_currentIndex < _tokens.size()) { _currentIndex++; return true; }; return false; }
+bool Parser::Advance() { if (_currentIndex < _tokens.size()) { _currentIndex++; return true; }; return false; }
 
-inline bool Parser::Match(TokenType type, int peak)
+bool Parser::Match(TokenType type, int peak)
 {
 	if (PeekToken(peak) && PeekToken(peak)->type == type)
 	{
@@ -1452,7 +1509,7 @@ inline bool Parser::Match(TokenType type, int peak)
 	return false;
 }
 
-inline bool Parser::TryMatch(TokenType type, int peak)
+ bool Parser::TryMatch(TokenType type, int peak)
 {
 	if (PeekToken(peak) && PeekToken(peak)->type == type)
 	{
@@ -1462,7 +1519,7 @@ inline bool Parser::TryMatch(TokenType type, int peak)
 	return false;
 }
 
-inline bool Parser::IsTypeSpecifier(std::optional<Token> tok) {
+ bool Parser::IsTypeSpecifier(std::optional<Token> tok) {
 	if (!tok.has_value()) return false;
 
 
