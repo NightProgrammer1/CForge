@@ -63,15 +63,13 @@
 
 ### Roadmap
 
-- [x] Adding more keywords such as `switch`, `typedef`, & `sizeof`
-
-- [ ] Adding the ternary operator
-
-- [ ] Polishing types ( Adding and fixing implicit `conversion` such as implicitly converting function integer return types)
-
-- [ ] Pratical Optimization & IR Polish (`Dead code & unreachable block cleanup` )
-
-- [ ] Implementing `Structs` & `User-Defined Aggregates`
+| Status | Feature / Milestone | Details |
+| :--- | :--- | :--- |
+| ✅ **Done** | Additional C Keywords | Support for `switch`, `typedef`, and `sizeof` |
+| 🚧 **Planned** | Ternary Operator | Conditional `?:` expression parsing and lowering |
+| 🚧 **Planned** | Type System Polish | Implicit type conversions (e.g., function integer return types) |
+| 🧪 **Planned** | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup |
+| 🧩 **Planned** | User-Defined Aggregates | Implementing `struct` definitions, layout, and member access |
 
 ---
 
