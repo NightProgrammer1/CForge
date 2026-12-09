@@ -10,6 +10,7 @@ enum class TokenType
     _identifier,
     comment,
     semicolon,
+    question_mark,
     colon,
     comma,
     int_literal,

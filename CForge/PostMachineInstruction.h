@@ -266,6 +266,8 @@ private:
 			return op;
 			};
 
+        auto resolvedDst = ResolveStackSlot(dst);
+        auto resolvedSrc = ResolveStackSlot(src);
 		if (moveSize == Memory::OperandSize::Qword && src.size < Memory::OperandSize::Qword && src.kind != MachineOperand::Kind::Immediate)
 		{
 			move.opcode = MachineOpcode::MOVSXD;
@@ -275,15 +277,22 @@ private:
             if (!src.isUnsigned) {
                 move.opcode = MachineOpcode::MOVSX;
             }
-            move.opcode = MachineOpcode::MOVZX;
+            else {
+                move.opcode = MachineOpcode::MOVZX;
+            }
 		}
 		
 		else {
 			move.opcode = MachineOpcode::MOV;
+            resolvedSrc.size = resolvedDst.size; // Ensure source size matches destination size for plain move operation
+
 		}
 
-		move.operands.push_back(ResolveStackSlot(dst));
-		move.operands.push_back(ResolveStackSlot(src));
+
+	
+
+		move.operands.push_back(resolvedDst);
+		move.operands.push_back(resolvedSrc);
 		fixed_stream.push_back(move);
     }
 

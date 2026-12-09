@@ -169,6 +169,10 @@ public:
                 if (PeekChar() && PeekChar().value() == '/')
                 {
                     auto next_line = content.find('\n', _currentIndex);
+
+					if (next_line == std::string::npos) {
+						next_line = content.length();
+					}
                     _currentIndex += (next_line - _currentIndex); // skips the line
 
                     auto value = content[_currentIndex];
@@ -268,7 +272,10 @@ public:
                 }
                 else { tokens.push_back({ TokenType::_not, "!" , lineCount }); }
             }
-          
+            else if (c == '?') {
+                tokens.push_back({ TokenType::question_mark, "?", lineCount });
+                _currentIndex++;
+            }
             else
             {
                 std::cerr << "Operator: '" << c << "' not supported" << std::endl;

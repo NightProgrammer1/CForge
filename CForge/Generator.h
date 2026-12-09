@@ -376,6 +376,11 @@ private:
 			LabelJMP("jl", ins);
 			break;
 		}
+		case MachineOpcode::JLE:
+		{
+			LabelJMP("jle", ins);
+			break;
+		}
 		case MachineOpcode::JE:
 		{
 			LabelJMP("je", ins);
@@ -389,6 +394,13 @@ private:
 		case MachineOpcode::JGE:{
 			LabelJMP("jge", ins);
 
+			break;
+		}
+		case MachineOpcode::NEG:
+		{
+			assert(ins.operands.size() >= 1 && "Instruction is missing operands");
+			auto dst = ins.operands[0];
+			_output << "    neg " << FormatOperand(dst) << "\n";
 			break;
 		}
 		case MachineOpcode::JNE:

@@ -105,6 +105,17 @@ void PrintNode(const NodeExpr* expr, const std::string& prefix, bool is_last) {
             std::string next_prefix = prefix + (is_last ? "     " : "│    ");
             PrintNode(unary.expr, next_prefix, true);
         }
+
+		void operator()(const NodeExprTernary& tenary) {
+			std::string text = fmt::format("{}TenaryExpr{}{}", COL_EXPR, COL_RESET, type_suffix);
+			PrintBranch(prefix, is_last, text);
+
+			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
+			PrintNode(tenary.condition, next_prefix, false);
+			PrintNode(tenary.left, next_prefix, false);
+			PrintNode(tenary.right, next_prefix, true);
+
+		}
         void operator()(const NodeExprCall& call) const {
             std::string text = fmt::format("{}CallExpr{}{}", COL_EXPR, COL_RESET, type_suffix);
             PrintBranch(prefix, is_last, text);
@@ -304,6 +315,14 @@ void PrintAST(const NodeProg& prog) {
 					}
 				}
 				PrintFunction(*node, is_last_func);
+			}
+			else if constexpr (std::is_same_v<T, NodeTypedef>) {
+
+				std::string type_def = fmt::format("{}TypeDef{}: {}{} (type: {}{}{})",
+					COL_RESET, COL_RESET, COL_LIT, node->alias, COL_TYPE, node->targetType.ToString(), COL_RESET);
+
+				PrintBranch("", false, type_def);
+
 			}
 			else if constexpr (std::is_same_v<T, NodeStatementVar>) {
 				bool is_last_var = last_item;
@@ -526,6 +545,7 @@ void PrintInstruction(const Instruction& ins, const std::string& prefix, bool is
 			std::string text = fmt::format("{}TACJump{} (target: {}{}{})", COL_STMT, COL_RESET, COL_LIT, jump.label, COL_RESET);
 			PrintBranch(prefix, is_last, text);
 		}
+
 		void operator()(const TACLabel& label) const {
 			std::string text = fmt::format("{}TACLabel{}: {}{}{}", COL_STMT, COL_RESET, COL_LIT, label.label, COL_RESET);
 			PrintBranch(prefix, is_last, text);

@@ -16,7 +16,7 @@ public:
 	}
 private:
 
-	QualifiedType AnalyzeExpression(NodeExpr& expr);
+	QualifiedType AnalyzeExpression(NodeExpr* expr);
 
 
 	
@@ -46,6 +46,7 @@ private:
 	bool EvaluatesToBool(const QualifiedType& type);
 	bool IsLValue(const NodeExpr& expr);
 	bool IsAssignable(const QualifiedType& dest, const NodeExpr& src);
+
 
 
 	SymbolTable symbols;

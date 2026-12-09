@@ -12,6 +12,8 @@ enum class MachineOpcode
     MOVSXD, // 32-bit source into 64-bit destination
     MOVZX, // zero-extension
     MOVSX, // sign-extension
+    NEG,
+
     ADD,
     SUB,
     MUL,
@@ -240,13 +242,14 @@ private:
 
         if (auto temp = std::get_if<IRExprTemp>(&expr->expr))
         {
-           // temp->virtualRegister.is_float = expr->type.base_type->kind == Type::Kind::Float;
+            assert(expr->type && "ICE: Missing type in IRExprTemp");
             auto vreg = temp->virtualRegister; 
-            size_t bytes = expr->type ? expr->type.Size() : 8;
+            size_t bytes = expr->type.Size();
             return MachineOperand::VReg(vreg, static_cast<OperandSize>(bytes));
         }
         else if (auto mem = std::get_if<IRExprMem>(&expr->expr))
         {
+            assert(expr->type && "ICE: Missing type in IRExprMem");
             return MachineOperand::Memory(
                 *LowerTacExpr(mem->address), expr->type.Size()
             );
@@ -260,6 +263,7 @@ private:
         }
         else if (auto addressOf = std::get_if<IRExprAddressOf>(&expr->expr))
         {
+            assert(expr->type && "ICE: Missing type in IRExprAddressOf");
             if (auto loweredAdd = LowerTacExpr(addressOf->object)) {
                 loweredAdd->size = static_cast<OperandSize>(expr->type.Size());
                 return loweredAdd;
@@ -267,10 +271,12 @@ private:
         }
         else if (auto object = std::get_if<IRExprStackObject>(&expr->expr))
         {
+            assert(expr->type && "ICE: Missing type in IRExprStackObject");
             return MachineOperand::StackSlot(object->id.offset, expr->type.Size(), !expr->type.base_type->is_signed);
         }
         else if (auto global = std::get_if<IRExprGlobal>(&expr->expr))
         {
+            assert(expr->type && "ICE: Missing type in IRExprGlobal");
             return MachineOperand::Memory(MachineOperand::Label("rel " + global->name, static_cast<OperandSize>(expr->type.Size())));
         }
 
@@ -353,6 +359,18 @@ private:
                     else {
                         MachineInstruction arithInst;
                         arithInst.opcode = ir.GetMachineOpcode(*op, isSigned);
+
+
+                        bool is_left_zero = false;
+                        if (auto im = std::get_if<ImmediateOperand>(&left->operand)) {
+                            is_left_zero = std::visit([](auto&& arg) -> bool { return arg == 0; }, im->value);
+                        }
+
+                        if (*op == BinaryOp::Sub && is_left_zero) {
+							ir.Emit(MachineInstruction{ MachineOpcode::MOV,{ *dst, *right } });
+                            ir.Emit(MachineInstruction{ MachineOpcode::NEG, { *dst } });
+                            return;
+                        }
                         arithInst.operands = { *dst, *left, *right };
                         ir.Emit(arithInst);
                     }

@@ -32,7 +32,8 @@ TEST_EXPECTATIONS = {
     "chained_typedef_plus_const.c": 17,
     "pointer_typedef.c": 99,
     "sizeof_plus_side_effect.c": 10,
-    "sizeof_inside_arithmetic.c": 6
+    "sizeof_inside_arithmetic.c": 6,
+    "ternary_max.c": 3
 }
 
 GREEN = "\033[92m"

@@ -211,7 +211,7 @@ private:
 					if (auto mem = std::get_if<IRExprMem>(&target->expr)) {
 						return mem->address;
 					}
-					return irLowering->_allocator.new_object<IRExpr>(IRExprAddressOf{ target });
+					return irLowering->_allocator.new_object<IRExpr>(IRExprAddressOf{ target }, expr.type);
 				}
 				case TokenType::star:
 				{
@@ -247,9 +247,8 @@ private:
 
 					size_t typeSize = TypeInfo::GetTypeSize(un.expr->type);
 
-					IRExpr* oldTemp = irLowering->CreateTemp(typeSize);
+					IRExpr* oldTemp = irLowering->CreateTemp(un.expr->type);
 
-					oldTemp->type = un.expr->type;
 					IRExpr* stride = nullptr;
 					if (TypeInfo::IsPointer(un.expr->type)) {
 						size_t elementSize = TypeInfo::GetTypeSize(un.expr->type.base_type->element);
@@ -316,9 +315,8 @@ private:
 				{
 					auto target = irLowering->LowerExpr(*un.expr, ExprContext::LValue);
 
-					size_t typeSize = TypeInfo::GetTypeSize(un.expr->type);
 
-					IRExpr* oldTemp = irLowering->CreateTemp(typeSize);
+					IRExpr* oldTemp = irLowering->CreateTemp(un.expr->type);
 
 					IRExpr* stride = nullptr;
 					size_t elementSize = TypeInfo::GetTypeSize(un.expr->type.base_type->element);
@@ -350,10 +348,46 @@ private:
 						expr.type
 					);
 				}
+				case TokenType::negate:
+				{
+					auto target = irLowering->LowerExpr(*un.expr, ExprContext::RValue);
+
+					return irLowering->_allocator.new_object<IRExpr>(
+						IRExprBinop{ BinaryOp::Sub, irLowering->MakeConst(0), target },
+						expr.type
+					);
+				}
 				default:
 					return nullptr;
 					break;
 				}
+				return nullptr;
+			}
+			IRExpr* operator()(const NodeExprTernary& ternary) {
+
+				auto condVal = irLowering->LowerExpr(*ternary.condition);
+
+				std::string labelFalse = irLowering->GetFreshLabel("tern_false_");
+				std::string labelEnd = irLowering->GetFreshLabel("tern_end_");
+
+				auto resultTemp = irLowering->CreateTemp(expr.type);
+				// True path (fallthrough when condVal is non-zero)
+				irLowering->Emit(IRStatementCJump{ condVal, labelFalse });
+				auto thenVal = irLowering->LowerExpr(*ternary.left);
+				auto coercedThen = irLowering->CastTo(thenVal, expr.type);
+				irLowering->Emit(IRStatementMove{ resultTemp, coercedThen });
+				irLowering->Emit(IRStatementJump{ labelEnd });
+
+				// False path (target when condVal is zero)
+				irLowering->Emit(IRStatementLabel{ labelFalse });
+				auto elseVal = irLowering->LowerExpr(*ternary.right);
+				auto coercedElse = irLowering->CastTo(elseVal, expr.type);
+				irLowering->Emit(IRStatementMove{ resultTemp, coercedElse });
+
+				// Join point
+				irLowering->Emit(IRStatementLabel{ labelEnd });
+				return resultTemp;
+
 				return nullptr;
 			}
 			IRExpr* operator()(const NodeExprAssignment& assign)
@@ -459,8 +493,23 @@ private:
 		
 	}
 
+	IRExpr* CastTo(IRExpr* expr, const QualifiedType& targetType)
+	{
+		if (!expr) return nullptr;
 
+		if (std::holds_alternative<IRExprConst>(expr->expr)) {
+			return expr;
+		}
+		QualifiedType srcType = expr->type;
+		if (srcType == targetType)
+		{
+			return expr;
+		}
 
+		auto dstTemp = CreateTemp(targetType);
+		Emit(IRStatementCast{ dstTemp, expr, srcType, targetType });
+		return dstTemp;
+	}
 	void LowerStatement(NodeStatement& stat)
 	{
 
@@ -499,9 +548,10 @@ private:
 
 				if (var.initializer) {
 					auto src = irLowering->LowerExpr(*var.initializer);
+					auto casted = irLowering->CastTo(src, var.type);
 
 					auto move = irLowering->_allocator.new_object<IRStatement>(
-						IRStatementMove{ dst, src }
+						IRStatementMove{ dst, casted }
 					);
 					irLowering->Emit(move);
 				}
@@ -597,15 +647,17 @@ private:
 			void operator()(NodeStatementReturn& _return)
 			{
 				auto src = irLowering->LowerExpr(*_return.expr);
+				auto casted = irLowering->CastTo(src, _return.retType);
 
-				irLowering->Emit(IRStatementReturn{ src });
+				irLowering->Emit(IRStatementReturn{ casted });
 			}
 			void operator()(NodeStatementAssignment& assign)
 			{
 				auto src = irLowering->LowerExpr(*assign.expr);
 				auto dst = irLowering->LowerExpr(*assign.target, ExprContext::LValue);
 
-				irLowering->Emit(IRStatementMove{ dst, src });
+				auto casted = irLowering->CastTo(src, assign.target->type);
+				irLowering->Emit(IRStatementMove{ dst, casted });
 			}
 			void operator()(NodeStamentSwitch& _switch) {
 				std::string endLabel = irLowering->GetFreshLabel("switch_end_");
@@ -737,10 +789,10 @@ private:
 		auto vreg = Register::VReg{ id };
 		return _allocator.new_object<IRExpr>(IRExprTemp{ vreg }, type);
 	}
-	IRExpr* CreateTemp(const size_t& size)
+	IRExpr* CreateTemp(const QualifiedType& type)
 	{
-		auto vreg = Register::VReg{ValueID::Create(), size};
-		return _allocator.new_object<IRExpr>(IRExprTemp{vreg});
+		auto vreg = Register::VReg{ValueID::Create(), type.Size()};
+		return _allocator.new_object<IRExpr>(IRExprTemp{vreg}, type);
 	}
 	void Emit(AnyIRStatement&& statement)
 	{

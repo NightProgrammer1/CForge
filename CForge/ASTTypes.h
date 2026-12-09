@@ -24,10 +24,16 @@ struct NodeExprBinary
 struct NodeExprUnary
 {
 	TokenType op;
-	NodeExpr* expr = nullptr;
-
+	NodeExpr* expr = nullptr; 
+	
 };
 
+struct NodeExprTernary
+{
+	NodeExpr* condition = nullptr;
+	NodeExpr* left = nullptr;
+	NodeExpr* right = nullptr;
+};
 struct NodeExprCompare
 {
 	TokenType op;
@@ -104,6 +110,7 @@ typedef std::variant<
 	NodeExprCompare, // 4
 	NodeExprVoid,    // 5
 	NodeExprUnary,   // 6
+	NodeExprTernary,
 	NodeExprCall,    // 7
 	NodeExprAssignment, // 8
 	NodeExprInitList, // 9
@@ -176,6 +183,7 @@ struct NodeStamentSwitch {
 struct NodeStatementReturn
 {
 	NodeExpr* expr = nullptr;
+	QualifiedType retType;
 
 };
 struct NodeStatementBreak

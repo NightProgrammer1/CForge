@@ -4,14 +4,23 @@
 #include "SymbolTable.h"
 
 
-std::optional<ConstValue> ConstantFolder::Fold(NodeExpr* expr, ExprContext ctx) {
+std::optional<ConstValue> ConstantFolder::Fold(NodeExpr* expr, bool optimize, ExprContext ctx) {
 	if (!expr) return std::nullopt;
 
 
 
 	return std::visit([&](auto& node) -> std::optional<ConstValue> {
 		using T = std::decay_t<decltype(node)>;
+		
+		if (!optimize) {
+			if constexpr (std::is_same_v<T, NodeExprUnary>) {
+				if (node.op == TokenType::_sizeof) {
+					return ConstValue{ node.expr->type.Size() };
+				}
+			}
 
+			return std::nullopt;
+		}
 		if constexpr (std::is_same_v<T, NodeExprBinary> || std::is_same_v<T, NodeExprCompare>)
 		{
 			auto lhsVal = ASTEvaluator::EvaluateExpr(node.left, constants, ctx);
@@ -51,16 +60,17 @@ std::optional<ConstValue> ConstantFolder::Fold(NodeExpr* expr, ExprContext ctx) 
 			return evalResult;
 		}
 		return std::nullopt;
+
 		}, expr->var);
 
 }
 
-std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& statement)
+std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& statement, bool optimize)
 {
 	struct Visitor
 	{
 		ConstantFolder* analyzer;
-
+		bool optimize = true;
 		std::optional<NodeStatement> operator()(NodeStatementExit& stat)
 		{
 			return NodeStatement{ stat };
@@ -69,7 +79,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 		{
 
 			auto baseType = TypeInfo::GetBaseType(var.type);
-			auto value = analyzer->Fold(var.initializer);
+			auto value = analyzer->Fold(var.initializer, optimize);
 
 			if (value && value->is_scalar())
 			{
@@ -94,19 +104,18 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 				if (analyzer->GenerateVariable(var.id, std::move(*value))) {
 				}
 			}
-
 			return NodeStatement{ var };
 		}
 		std::optional<NodeStatement> operator()(NodeBlock& block)
 		{
 			analyzer->EnterScope();
-			analyzer->AnalyzeBlock(block);
+			analyzer->AnalyzeBlock(block, optimize);
 			analyzer->ExitScope();
 			return NodeStatement{ block };
 		}
 		std::optional<NodeStatement> operator()(NodeStatementIf& _if)
 		{
-			if (auto value = ASTEvaluator::EvaluateExpr(_if.condition, analyzer->constants)) {
+			if (auto value = analyzer->Fold(_if.condition, optimize)) {
 				bool is_true = false;
 				std::visit([&is_true, this](auto&& arg) {
 					using T = std::decay_t<decltype(arg)>;
@@ -126,10 +135,10 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 
 
 				if (is_true) {
-					return analyzer->AnalyzeStatement(*_if.thenBody);
+					return analyzer->AnalyzeStatement(*_if.thenBody, optimize);
 				}
 				if (_if.elseBody) {
-					return analyzer->AnalyzeStatement(*_if.elseBody);
+					return analyzer->AnalyzeStatement(*_if.elseBody, optimize);
 				}
 				return std::nullopt; // Eliminate the entire if statement (DCE)
 
@@ -137,23 +146,22 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 
 			// Dynamic condition: analyze branches normally without flattening
 			if (_if.thenBody) {
-				if (auto analyzedThen = analyzer->AnalyzeStatement(*_if.thenBody)) {
+				if (auto analyzedThen = analyzer->AnalyzeStatement(*_if.thenBody, optimize)) {
 					*_if.thenBody = *analyzedThen;
 				}
 			}
 
 			if (_if.elseBody) {
-				if (auto analyzedElse = analyzer->AnalyzeStatement(*_if.elseBody)) {
+				if (auto analyzedElse = analyzer->AnalyzeStatement(*_if.elseBody, optimize)) {
 					*_if.elseBody = *analyzedElse;
 				}
 			}
-
 			return NodeStatement{ _if };
 		}
 		std::optional<NodeStatement> operator()(NodeStatementWhile& _while)
 		{
-			auto condVal = analyzer->Fold(_while.condition);
-			if (!condVal) { analyzer->AnalyzeStatement(*_while.body); return NodeStatement{ _while }; };
+			auto condVal = analyzer->Fold(_while.condition, optimize);
+			if (!condVal) { analyzer->AnalyzeStatement(*_while.body, optimize); return NodeStatement{ _while }; };
 
 			bool is_true = false;
 			std::visit([&is_true, this](auto&& arg) {
@@ -173,11 +181,10 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 				}, condVal->data);
 			if (!is_true) { return std::nullopt; }
 
-			analyzer->AnalyzeStatement(*_while.body);
+			analyzer->AnalyzeStatement(*_while.body, optimize);
 			if (_while.update) {
 				analyzer->Fold(_while.update);
 			}
-
 			return NodeStatement{ _while };
 		}
 
@@ -192,7 +199,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 		std::optional<NodeStatement> operator()(NodeStatementExpr& stat)
 		{
 
-			if (auto value = analyzer->Fold(stat.expr))
+			if (auto value = analyzer->Fold(stat.expr, optimize))
 			{
 				stat.expr = analyzer->ToNodeExpr(*value);
 			}
@@ -200,7 +207,8 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 		}
 		std::optional<NodeStatement> operator()(NodeStatementReturn& _ret)
 		{
-			if (auto value = analyzer->Fold(_ret.expr))
+
+			if (auto value = analyzer->Fold(_ret.expr, optimize))
 			{
 				_ret.expr = analyzer->ToNodeExpr(*value);
 			}
@@ -208,7 +216,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 		}
 		std::optional<NodeStatement> operator()(NodeStatementAssignment& assign)
 		{
-			if (auto value = analyzer->Fold(assign.expr)) {
+			if (auto value = analyzer->Fold(assign.expr, optimize)) {
 				if (value->is_scalar())
 				{
 					assign.expr = analyzer->ToNodeExpr(*value);
@@ -218,7 +226,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 		}
 
 		std::optional<NodeStatement> operator()(NodeStamentSwitch& _switch) {
-			if (auto value = analyzer->Fold(_switch.condition, ExprContext::LValue)) {
+			if (auto value = analyzer->Fold(_switch.condition, true, ExprContext::LValue)) {
 				_switch.condition = analyzer->ToNodeExpr(*value);
 			}
 
@@ -248,7 +256,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 					hasDefault = true;
 				}
 				for (auto stat : _case.statements) {
-					analyzer->AnalyzeStatement(*stat);
+					analyzer->AnalyzeStatement(*stat, optimize);
 				}
 			}
 
@@ -256,11 +264,11 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 		}
 	};
 
-	Visitor visitor{ this };
+	Visitor visitor{ this, optimize };
 	return std::visit(visitor, statement.stat);
 }
 
-void ConstantFolder::AnalyzeBlock(NodeBlock& block)
+void ConstantFolder::AnalyzeBlock(NodeBlock& block, bool optimize)
 {
 	std::vector<NodeStatement*> newStatements;
 	newStatements.reserve(block.statements.size());
@@ -268,7 +276,7 @@ void ConstantFolder::AnalyzeBlock(NodeBlock& block)
 	for (NodeStatement* stat : block.statements) {
 		if (!stat) continue;
 
-		auto updatedStat = AnalyzeStatement(*stat);
+		auto updatedStat = AnalyzeStatement(*stat, optimize);
 
 		if (updatedStat) {
 			*stat = std::move(*updatedStat);
@@ -280,14 +288,14 @@ void ConstantFolder::AnalyzeBlock(NodeBlock& block)
 	block.statements = std::move(newStatements);
 }
 
-void ConstantFolder::AnalyzeFunction(NodeFunction& func)
+void ConstantFolder::AnalyzeFunction(NodeFunction& func, bool optimize)
 {
 
 	if (!func.parameters.empty()) {
 		return;
 	}
 	EnterScope();
-	AnalyzeBlock(func.body.value());
+	AnalyzeBlock(func.body.value(), optimize);
 	ExitScope();
 }
 
@@ -300,9 +308,7 @@ void ConstantFolder::AnalyzeProg(NodeProg& prog, bool optimize)
 			using T = std::decay_t<decltype(*node)>;
 
 			if constexpr (std::is_same_v<T, NodeFunction>) {
-				if (optimize) {
-					AnalyzeFunction(*node);
-				}
+				AnalyzeFunction(*node, optimize);
 			}
 			else if constexpr (std::is_same_v<T, NodeStatementVar>) {
 				if (node->initializer) {

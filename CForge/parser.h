@@ -29,10 +29,12 @@ private:
     NodeExpr* ParseComparison();
     // Parses logical AND (&&) expressions.
     NodeExpr* ParseLogicalAnd();
+
+    NodeExpr* ParseTernaryOp();
     // Parses logical OR (||) expressions.
     NodeExpr* ParseLogicalOr();
     // Entry point for boolean expressions, starting at logical OR precedence.
-    NodeExpr* ParseBoolean();
+    NodeExpr* ParseExprEntry();
     NodeExpr* ParseCompoundAssign();
     NodeExpr* ParseExpression();
 

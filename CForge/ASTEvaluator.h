@@ -67,6 +67,7 @@ public:
                 if (un.op == TokenType::_sizeof) {
                     return ConstValue{ un.expr->type.Size() };
                 }
+               
                 // Case 1: Taking the address of an array access (&arr[0])
                 if (un.op == TokenType::ampersand) {
 
@@ -194,7 +195,9 @@ public:
 
                 return std::nullopt;
             }
-            
+            std::optional<ConstValue> operator()(const NodeExprTernary& tenary) {
+                return std::nullopt;
+            }
             std::optional<ConstValue> operator()(const NodeExprCall& call) {
 
                 assert(call.func->body && "Function has no body");

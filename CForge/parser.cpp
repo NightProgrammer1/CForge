@@ -1,6 +1,210 @@
 #include "parser.h"
 
 
+NodeExpr* Parser::ParsePrimary()
+{
+	auto p = PeekToken();
+
+	if (p && p->type == TokenType::int_literal) {
+		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ std::stoi(GetToken().value) }, QualifiedType{ Type::MakeInt() });
+	}
+	if (p && p->type == TokenType::float_literal) {
+		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ std::stof(GetToken().value) }, QualifiedType{ Type::MakeFloat() });
+	}
+	if (p && p->type == TokenType::_char_literal) {
+		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ std::stoi(GetToken().value) }, QualifiedType{ Type::MakeChar() });
+	}
+	if (Match(TokenType::false_literal)) {
+		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ .value = false }, QualifiedType{ Type::MakeBool() });
+	}
+
+	if (Match(TokenType::true_literal)) {
+		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ .value = true }, QualifiedType{ Type::MakeBool() });
+	}
+	if (p && p->type == TokenType::_identifier) {
+		std::string identifier = GetToken().value;
+		auto identExpr = _allocator->new_object<NodeExpr>();
+		identExpr->var = NodeExprIdent{ identifier };
+		return identExpr;
+	}
+	if (Match(TokenType::open_paren)) {
+		auto expr = ParseExprEntry();
+		Consume(TokenType::close_paren);
+		return expr;
+	}
+	if (p && p->type == TokenType::open_brace) {
+		return ParseInitializerList();
+	}
+	if (Match(TokenType::_NULL))
+	{
+		return _allocator->new_object<NodeExpr>(
+			NodeExprLiteral{ 0 },
+			QualifiedType::MakePointer(QualifiedType{ Type::MakeVoid() }, Modifier{})
+		);
+	}
+	return nullptr;
+}
+
+NodeExpr* Parser::ParsePostfix()
+{
+	// 1. First parse the base primary expression
+	auto expr = ParsePrimary();
+	if (!expr) return nullptr;
+
+	// 2. Loop continuously to consume any attached postfix operators
+	while (true)
+	{
+		// Function Call: expr(...)
+		if (Match(TokenType::open_paren))
+		{
+			NodeExprCall funcCall;
+			// Extract the function name if expr is an identifier
+			if (auto* ident = std::get_if<NodeExprIdent>(&expr->var)) {
+				funcCall.name = ident->name;
+			}
+
+			if (!Match(TokenType::close_paren))
+			{
+				while (true)
+				{
+					if (auto arg = ParseExprEntry()) {
+						funcCall.args.push_back(std::move(arg));
+					}
+					else {
+						std::cerr << "Invalid expression in function call\n";
+						exit(EXIT_FAILURE);
+					}
+
+					if (Match(TokenType::comma)) continue;
+					break;
+				}
+				Consume(TokenType::close_paren);
+			}
+
+			auto callExpr = _allocator->new_object<NodeExpr>();
+			callExpr->var = std::move(funcCall);
+			expr = callExpr; // Update expr to allow chaining! (e.g. func()++)
+		}
+		// Postfix Increment: expr++
+		else if (Match(TokenType::increment))
+		{
+			auto unary = _allocator->new_object<NodeExpr>();
+			unary->var = NodeExprUnary{ TokenType::post_increment, expr };
+			expr = unary;
+		}
+		// Postfix Decrement: expr--
+		else if (Match(TokenType::decrease))
+		{
+			auto unary = _allocator->new_object<NodeExpr>();
+			unary->var = NodeExprUnary{ TokenType::post_decrement, expr };
+			expr = unary;
+		}
+		// Array Subscript: expr[i]
+		else if (TryMatch(TokenType::open_bracket))
+		{
+			NodeExprArrayAccess access{ expr };
+			while (Match(TokenType::open_bracket)) {
+				while (PeekToken() && PeekToken()->type != TokenType::close_bracket)
+				{
+					if (auto indexExpr = ParseExprEntry()) {
+						access.indices.push_back(indexExpr);
+					}
+					else {
+						std::cerr << "Invalid array access expression\n";
+						exit(EXIT_FAILURE);
+					}
+				}
+				Consume(TokenType::close_bracket);
+			}
+
+			auto accessExpr = _allocator->new_object<NodeExpr>();
+			accessExpr->var = std::move(access);
+			expr = accessExpr;
+		}
+		else
+		{
+			break; // No more postfix operators
+		}
+	}
+
+	return expr;
+}
+
+NodeExpr* Parser::ParsePrefix()
+{
+	// Prefix Unary Operators
+	if (Match(TokenType::_sizeof)) {
+		if (Match(TokenType::open_paren)) {
+			if (auto type = ParseType()) {
+				auto expr = _allocator->new_object<NodeExpr>(NodeExprLiteral{}, *type);
+				auto unary = _allocator->new_object<NodeExpr>();
+				unary->var = NodeExprUnary{ TokenType::_sizeof, expr };
+				unary->type = QualifiedType{ Type::MakeInt() };
+				Consume(TokenType::close_paren);
+				return unary;
+			}
+
+			auto expr = ParseExprEntry();
+			Consume(TokenType::close_paren);
+			auto unary = _allocator->new_object<NodeExpr>();
+			unary->var = NodeExprUnary{ TokenType::_sizeof, expr };
+			unary->type = QualifiedType{ Type::MakeInt() };
+			return unary;
+		}
+
+		auto expr = ParseExprEntry();
+		auto unary = _allocator->new_object<NodeExpr>();
+		unary->var = NodeExprUnary{ TokenType::_sizeof, expr };
+		unary->type = QualifiedType{ Type::MakeInt() };
+		return unary;
+	}
+	if (Match(TokenType::sub)) {
+		auto operand = ParsePrefix(); 
+
+		auto unary = _allocator->new_object<NodeExpr>();
+		unary->var = NodeExprUnary{
+			TokenType::negate,
+			std::move(operand)
+		};
+		return unary;
+	}
+	if (Match(TokenType::plus)) {
+		return ParsePrefix();
+	}
+	if (Match(TokenType::_not)) {
+		auto sub = ParsePrefix();
+		auto unary = _allocator->new_object<NodeExpr>();
+		unary->var = NodeExprUnary{ TokenType::_not, sub };
+		return unary;
+	}
+	if (Match(TokenType::increment)) { // Prefix ++x
+		auto sub = ParsePrefix();
+		auto unary = _allocator->new_object<NodeExpr>();
+		unary->var = NodeExprUnary{ TokenType::pre_increment, sub };
+		return unary;
+	}
+	if (Match(TokenType::decrease)) { // Prefix --x
+		auto sub = ParsePrefix();
+		auto unary = _allocator->new_object<NodeExpr>();
+		unary->var = NodeExprUnary{ TokenType::pre_decrement, sub };
+		return unary;
+	}
+	if (Match(TokenType::ampersand)) { // &x
+		auto sub = ParsePrefix();
+		auto unary = _allocator->new_object<NodeExpr>();
+		unary->var = NodeExprUnary{ TokenType::ampersand, sub };
+		return unary;
+	}
+	if (Match(TokenType::star)) { // *x
+		auto sub = ParsePrefix();
+		auto unary = _allocator->new_object<NodeExpr>();
+		unary->var = NodeExprUnary{ TokenType::star, sub };
+		return unary;
+	}
+
+	// Fallthrough to Postfix and Primary expressions
+	return ParsePostfix();
+}
  NodeExpr* Parser::ParseTerm()
 {
 	auto left = ParsePrefix();
@@ -81,55 +285,76 @@
 	return left;
 }
 
- NodeExpr* Parser::ParseBoolean()
-{
-	auto left = ParseLogicalAnd();
-
-	while (PeekToken() && PeekToken()->type == TokenType::_or)
-	{
-		Token op = GetToken();
-		auto right = ParseLogicalAnd();
-
-		auto binary = _allocator->new_object<NodeExpr>();
-		binary->var = NodeExprCompare{
-			op.type,
-			std::move(left),
-			std::move(right)
-		};
-
-		left = std::move(binary);
-	}
-
-	return left;
-}
 
  NodeExpr* Parser::ParseLogicalAnd()
+ {
+	 auto left = ParseComparison();
+
+
+	 auto p = PeekToken();
+
+
+	 while (PeekToken() &&
+		 (PeekToken()->type == TokenType::_and))
+	 {
+		 Token op = GetToken();
+		 auto right = ParseComparison();
+		 auto binary = _allocator->new_object<NodeExpr>();
+
+		 binary->var = NodeExprCompare{
+			 op.type,
+			 std::move(left),
+			 std::move(right)
+		 };
+
+		 left = std::move(binary);
+		 p = PeekToken();
+	 }
+
+	 return left;
+ }
+
+ NodeExpr* Parser::ParseTernaryOp()
+ {
+	 auto cond = ParseLogicalOr();
+
+	 if (Match(TokenType::question_mark))
+	 {
+		 auto thenExpr = ParseLogicalOr();
+		 if (!thenExpr)
+		 {
+			 std::cerr << "Parser Error: Expected expression before colon\n";
+			 exit(EXIT_FAILURE);
+		 }
+
+		 Consume(TokenType::colon);
+
+		 auto elseExpr = ParseTernaryOp();
+		 if (!elseExpr)
+		 {
+			 std::cerr << "Parser Error: Expected expression after colon\n";
+			 exit(EXIT_FAILURE);
+		 }
+
+		 auto ternary = _allocator->new_object<NodeExpr>();
+		 ternary->var = NodeExprTernary{
+			 cond,
+			 thenExpr,
+			 elseExpr
+		 };
+		 return ternary;
+	 }
+
+	 return cond;
+ }
+
+NodeExpr* Parser::ParseExprEntry() //Entry point
 {
-	auto left = ParseComparison();
-
-
-	auto p = PeekToken();
-
-
-	while (PeekToken() &&
-		(PeekToken()->type == TokenType::_and))
-	{
-		Token op = GetToken();
-		auto right = ParseComparison();
-		auto binary = _allocator->new_object<NodeExpr>();
-
-		binary->var = NodeExprCompare{
-			op.type,
-			std::move(left),
-			std::move(right)
-		};
-
-		left = std::move(binary);
-		p = PeekToken();
-	}
-
-	return left;
+	 return ParseTernaryOp();
 }
+
+
+
 
  NodeExpr* Parser::ParseLogicalOr()
 {
@@ -231,7 +456,7 @@ NodeStatement* Parser::ParseForLoop()
 				}
 			}
 		}
-		else if (auto expr = ParseLogicalOr()) {
+		else if (auto expr = ParseExprEntry()) {
 			auto exprStat = _allocator->new_object<NodeStatement>(NodeStatementExpr{ expr });
 			block.statements.push_back(exprStat);
 		}
@@ -243,7 +468,7 @@ NodeStatement* Parser::ParseForLoop()
 
 	//condition
 	if (PeekToken() && PeekToken()->type != TokenType::semicolon) {
-		if (auto expr = ParseLogicalOr()) {
+		if (auto expr = ParseExprEntry()) {
 			_while.condition = expr;
 		}
 	}
@@ -295,9 +520,10 @@ NodeStatement* Parser::ParseForLoop()
 		}
 		else
 		{
-			initializer = ParseLogicalOr();
+			initializer = ParseExprEntry();
 		}
 	}
+	Consume(TokenType::semicolon);
 
 	for (auto& decl : decls)
 	{
@@ -306,7 +532,6 @@ NodeStatement* Parser::ParseForLoop()
 
 		
 
-		Consume(TokenType::semicolon);
 
 		// Always create a single NodeStatementVar
 		NodeStatementVar var;
@@ -328,7 +553,7 @@ NodeStatement* Parser::ParseForLoop()
 		while (PeekToken() && PeekToken()->type != TokenType::close_brace)
 		{
 
-			if (auto expr = ParseLogicalOr())
+			if (auto expr = ParseExprEntry())
 			{
 				list.values.push_back(expr);
 			}
@@ -956,198 +1181,6 @@ bool Parser::IsFunctionDeclaration()
 	 return prog;
  }
 
- NodeExpr* Parser::ParsePrimary()
-{
-	auto p = PeekToken();
-
-	if (p && p->type == TokenType::int_literal) {
-		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ std::stoi(GetToken().value) }, QualifiedType{ Type::MakeInt() });
-	}
-	if (p && p->type == TokenType::float_literal) {
-		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ std::stof(GetToken().value) }, QualifiedType{ Type::MakeFloat() });
-	}
-	if (p && p->type == TokenType::_char_literal) {
-		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ std::stoi(GetToken().value) }, QualifiedType{ Type::MakeChar() });
-	}
-	if (Match(TokenType::false_literal)) {
-		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ .value = false }, QualifiedType{ Type::MakeBool() });
-	}
-
-	if (Match(TokenType::true_literal)) {
-		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ .value = true }, QualifiedType{ Type::MakeBool() });
-	}
-	if (p && p->type == TokenType::_identifier) {
-		std::string identifier = GetToken().value;
-		auto identExpr = _allocator->new_object<NodeExpr>();
-		identExpr->var = NodeExprIdent{ identifier };
-		return identExpr;
-	}
-	if (Match(TokenType::open_paren)) {
-		auto expr = ParseBoolean();
-		Consume(TokenType::close_paren);
-		return expr;
-	}
-	if (p && p->type == TokenType::open_brace) {
-		return ParseInitializerList();
-	}
-	if (Match(TokenType::_NULL))
-	{
-		return _allocator->new_object<NodeExpr>(
-			NodeExprLiteral{ 0 },
-			QualifiedType::MakePointer(QualifiedType{ Type::MakeVoid() }, Modifier{})
-		);
-	}
-	return nullptr;
-}
-
-NodeExpr* Parser::ParsePostfix()
-{
-	// 1. First parse the base primary expression
-	auto expr = ParsePrimary();
-	if (!expr) return nullptr;
-
-	// 2. Loop continuously to consume any attached postfix operators
-	while (true)
-	{
-		// Function Call: expr(...)
-		if (Match(TokenType::open_paren))
-		{
-			NodeExprCall funcCall;
-			// Extract the function name if expr is an identifier
-			if (auto* ident = std::get_if<NodeExprIdent>(&expr->var)) {
-				funcCall.name = ident->name;
-			}
-
-			if (!Match(TokenType::close_paren))
-			{
-				while (true)
-				{
-					if (auto arg = ParseBoolean()) {
-						funcCall.args.push_back(std::move(arg));
-					}
-					else {
-						std::cerr << "Invalid expression in function call\n";
-						exit(EXIT_FAILURE);
-					}
-
-					if (Match(TokenType::comma)) continue;
-					break;
-				}
-				Consume(TokenType::close_paren);
-			}
-
-			auto callExpr = _allocator->new_object<NodeExpr>();
-			callExpr->var = std::move(funcCall);
-			expr = callExpr; // Update expr to allow chaining! (e.g. func()++)
-		}
-		// Postfix Increment: expr++
-		else if (Match(TokenType::increment))
-		{
-			auto unary = _allocator->new_object<NodeExpr>();
-			unary->var = NodeExprUnary{ TokenType::post_increment, expr };
-			expr = unary;
-		}
-		// Postfix Decrement: expr--
-		else if (Match(TokenType::decrease))
-		{
-			auto unary = _allocator->new_object<NodeExpr>();
-			unary->var = NodeExprUnary{ TokenType::post_decrement, expr };
-			expr = unary;
-		}
-		// Array Subscript: expr[i]
-		else if (TryMatch(TokenType::open_bracket))
-		{
-			NodeExprArrayAccess access{ expr };
-			while (Match(TokenType::open_bracket)) {
-				while (PeekToken() && PeekToken()->type != TokenType::close_bracket)
-				{
-					if (auto indexExpr = ParseLogicalOr()) {
-						access.indices.push_back(indexExpr);
-					}
-					else {
-						std::cerr << "Invalid array access expression\n";
-						exit(EXIT_FAILURE);
-					}
-				}
-				Consume(TokenType::close_bracket);
-			}
-
-			auto accessExpr = _allocator->new_object<NodeExpr>();
-			accessExpr->var = std::move(access);
-			expr = accessExpr;
-		}
-		else
-		{
-			break; // No more postfix operators
-		}
-	}
-
-	return expr;
-}
-
-NodeExpr* Parser::ParsePrefix()
-{
-	// Prefix Unary Operators
-	if (Match(TokenType::_sizeof)) {
-		if (Match(TokenType::open_paren)) {
-			if (auto type = ParseType()) {
-				auto expr =  _allocator->new_object<NodeExpr>(NodeExprLiteral{  }, *type);
-				auto unary = _allocator->new_object<NodeExpr>();
-				unary->var = NodeExprUnary{ TokenType::_sizeof, expr };
-				unary->type = QualifiedType{ Type::MakeInt() };
-				Consume(TokenType::close_paren);
-				return unary;
-			}
-
-			auto expr = ParseBoolean();
-			Consume(TokenType::close_paren);
-			auto unary = _allocator->new_object<NodeExpr>();
-			unary->var = NodeExprUnary{ TokenType::_sizeof, expr };
-			unary->type = QualifiedType{ Type::MakeInt() };
-			return unary;
-		}
-
-		auto expr = ParseBoolean();
-		auto unary = _allocator->new_object<NodeExpr>();
-		unary->var = NodeExprUnary{ TokenType::_sizeof, expr };
-		unary->type = QualifiedType{ Type::MakeInt() };
-		return unary;
-	}
-	if (Match(TokenType::_not)) {
-		auto sub = ParsePrefix();
-		auto unary = _allocator->new_object<NodeExpr>();
-		unary->var = NodeExprUnary{ TokenType::_not, sub };
-		return unary;
-	}
-	if (Match(TokenType::increment)) { // Prefix ++x
-		auto sub = ParsePrefix();
-		auto unary = _allocator->new_object<NodeExpr>();
-		unary->var = NodeExprUnary{ TokenType::pre_increment, sub };
-		return unary;
-	}
-	if (Match(TokenType::decrease)) { // Prefix --x
-		auto sub = ParsePrefix();
-		auto unary = _allocator->new_object<NodeExpr>();
-		unary->var = NodeExprUnary{ TokenType::pre_decrement, sub };
-		return unary;
-	}
-	if (Match(TokenType::ampersand)) { // &x
-		auto sub = ParsePrefix();
-		auto unary = _allocator->new_object<NodeExpr>();
-		unary->var = NodeExprUnary{ TokenType::ampersand, sub };
-		return unary;
-	}
-	if (Match(TokenType::star)) { // *x
-		auto sub = ParsePrefix();
-		auto unary = _allocator->new_object<NodeExpr>();
-		unary->var = NodeExprUnary{ TokenType::star, sub };
-		return unary;
-	}
-
-	// Fallthrough to Postfix and Primary expressions
-	return ParsePostfix();
-}
-
  NodeBlock Parser::ParseBlock()
 {
 
@@ -1198,7 +1231,7 @@ std::vector<NodeStatement*> Parser::ParseStat()
 	if (Match(TokenType::exit))
 	{
 		NodeStatementExit exit_node;
-		if (auto node_expr = ParseLogicalOr()) {
+		if (auto node_expr = ParseExprEntry()) {
 			exit_node.expr = node_expr;
 		}
 		else {
@@ -1222,7 +1255,7 @@ std::vector<NodeStatement*> Parser::ParseStat()
 			return { _allocator->new_object<NodeStatement>(ret) };
 		}
 
-		if (auto expr = ParseLogicalOr()) {
+		if (auto expr = ParseExprEntry()) {
 			ret.expr = expr;
 		}
 		else {
@@ -1271,7 +1304,7 @@ NodeExpr* Parser::ParseExpression()
 			//  assign.expr = ParseInitializerList();
 		}
 		else {
-			assign.expr = ParseLogicalOr();
+			assign.expr = ParseExprEntry();
 		}
 
 		return _allocator->new_object<NodeExpr>(assign);
@@ -1279,7 +1312,7 @@ NodeExpr* Parser::ParseExpression()
 
 	if (Match(TokenType::plus_equal))
 	{
-		auto rhs = ParseLogicalOr();
+		auto rhs = ParseExprEntry();
 
 		auto binary = _allocator->new_object<NodeExpr>();
 		binary->var = NodeExprBinary{
@@ -1458,7 +1491,7 @@ NodeStatement* Parser::ParseIf()
 {
 
 	NodeStatementIf _if;
-	if (auto node_expr = ParseLogicalOr())
+	if (auto node_expr = ParseExprEntry())
 	{
 
 		_if.condition = node_expr;

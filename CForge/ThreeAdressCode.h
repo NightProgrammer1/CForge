@@ -276,7 +276,11 @@ private:
 					});
 
 			}
-
+			void operator()(IRStatementCast& cast) {
+				tacLowering->Emit(
+					TACMove{ cast.dst, cast.src }
+				);
+			}
 			
 			void operator()(IRStatementCJump& cjump)
 			{

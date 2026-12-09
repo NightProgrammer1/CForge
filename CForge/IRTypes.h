@@ -335,8 +335,8 @@ struct IRStatementCJump
 //Jump to labelFalse if true
 struct IRRelationalCJump {
 	RelationalOp op;
-	IRExpr* left;
-	IRExpr* right;
+	IRExpr* left = nullptr;
+	IRExpr* right = nullptr;
 	std::string labelFalse;
 };
 struct IRStatementLabel
@@ -344,7 +344,14 @@ struct IRStatementLabel
 	std::string label;
 };
 
+struct IRStatementCast {
+	IRExpr* dst = nullptr;
+	IRExpr* src = nullptr;
 
+	QualifiedType srcType;
+	QualifiedType target;
+
+};
 typedef std::variant <
 	IRStatementMove,
 	IRStatementExp,
@@ -352,6 +359,7 @@ typedef std::variant <
 	IRRelationalCJump,
 	IRStatementCJump,
 	IRStatementLabel,
+	IRStatementCast,
 	IRStatementReturn> AnyIRStatement;
 
 struct IRStatement

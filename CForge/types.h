@@ -578,6 +578,9 @@ namespace TypeInfo {
 	inline bool IsArithmetic(const QualifiedType& qt) {
 		if (!qt.base_type) return false;
 		return qt.base_type->kind == Type::Kind::Int ||
+			qt.base_type->kind == Type::Kind::Short ||
+			qt.base_type->kind == Type::Kind::Long ||
+			qt.base_type->kind == Type::Kind::LongLong ||
 			qt.base_type->kind == Type::Kind::Float ||
 			qt.base_type->kind == Type::Kind::Bool;
 	}
@@ -675,6 +678,8 @@ namespace TypeInfo {
 			return 1;
 		case Type::Kind::Float:
 			return 4;
+		case Type::Kind::Long:
+		case Type::Kind::LongLong:
 		case Type::Kind::Double:
 		case Type::Kind::Pointer:
 			return 8;
@@ -752,6 +757,8 @@ namespace TypeInfo {
 			return 1;
 		case Type::Kind::Float:
 			return 4;
+		case Type::Kind::Long:
+		case Type::Kind::LongLong:
 		case Type::Kind::Double:
 		case Type::Kind::Array:
 			return 8;

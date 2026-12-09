@@ -19,13 +19,13 @@ public:
 	}
 
 private:
-	std::optional<ConstValue> Fold(NodeExpr* expr, ExprContext ctx = ExprContext::RValue);
-	std::optional<NodeStatement> AnalyzeStatement(NodeStatement& statement);
+	std::optional<ConstValue> Fold(NodeExpr* expr, bool optimize = true, ExprContext ctx = ExprContext::RValue);
+	std::optional<NodeStatement> AnalyzeStatement(NodeStatement& statement, bool optimize);
 
 
-	void AnalyzeBlock(NodeBlock& block);
+	void AnalyzeBlock(NodeBlock& block, bool optimize);
 
-	void AnalyzeFunction(NodeFunction& func);
+	void AnalyzeFunction(NodeFunction& func, bool optimize);
 
 	void AnalyzeProg(NodeProg& prog, bool optimize);
 
