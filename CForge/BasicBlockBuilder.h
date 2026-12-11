@@ -1,7 +1,7 @@
 #pragma once
 #include "IRTypes.h"
 #include <memory_resource>
-
+#include <unordered_set>
 
 
 
@@ -22,7 +22,7 @@ public:
 			
 			for (const auto& ins : tac.instructions)
 			{
-				V(ins);
+				AnalyseInstruction(ins);
 			}
 			FinishBlock();
 			graph.name = tac.name;
@@ -32,40 +32,115 @@ public:
 		}
 
 
-		/*
-		for (auto& block : blocks)
+		std::unordered_set<size_t> visited;
+		//Create edges based on the last instruction of each block
+		for (auto& function : program.functions)
 		{
-			if (block.ins.empty()) { continue; };
-			auto* last = block.ins.back();
-			if (auto mov = std::get_if<IRStatementJump>(&last->expr))
+			if (function.blocks.empty()) { continue; }
+			auto blocks = function.blocks;
+			for (size_t i = 0; i < blocks.size(); i++)
 			{
+				auto block = blocks[i];
+
+				if (block.ins.empty()) { continue; };
+				auto* last = block.ins.back();
+				if (auto rcjump = std::get_if<TACRelationalCJump>(&last->expr))
+				{
+					if (labelToBlock.find(rcjump->labelFalse) == labelToBlock.end())
+					{
+						std::cerr << "Error: Label '" << rcjump->labelFalse << "' not found in function '" << function.name << "'\n";
+						exit(EXIT_FAILURE);
+					}
+
+					AddEdge(&function, block.id, labelToBlock[rcjump->labelFalse]);
+					if (i + 1 < blocks.size())// the next block is the true branch
+						AddEdge(&function, block.id, blocks[i + 1].id);
+				}
+				else if (auto cjump = std::get_if<TACCJump>(&last->expr))
+				{
+					if (labelToBlock.find(cjump->labelFalse) == labelToBlock.end())
+					{
+						std::cerr << "Error: Label '" << cjump->labelFalse << "' not found in function '" << function.name << "'\n";
+						exit(EXIT_FAILURE);
+					}
+
+					AddEdge(&function, block.id, labelToBlock[cjump->labelFalse]);
+					if (i + 1 < blocks.size())// the next block is the true branch
+						AddEdge(&function, block.id, blocks[i + 1].id);
+				}
+				else if (auto jump = std::get_if<TACJump>(&last->expr))
+				{
+					if (labelToBlock.find(jump->label) == labelToBlock.end())
+					{
+						std::cerr << "Error: Label '" << jump->label << "' not found in function '" << function.name << "'\n";
+						exit(EXIT_FAILURE);
+					}
+					if (i + 1 < blocks.size() && jump->label == blocks[i + 1].label) {
+						function.blocks[i].ins.pop_back();
+						AddEdge(&function, block.id, blocks[i + 1].id);
+					}
+					else {
+						AddEdge(&function, block.id, labelToBlock[jump->label]);
+					}
+					
+				}
+				else if (std::holds_alternative<TACReturn>(last->expr))
+				{
+					// No edges for return statements
+				}
+				else
+				{
+					if (i + 1 < blocks.size())// the next block is the true branch
+						AddEdge(&function, block.id, blocks[i + 1].id);
+				}
 
 			}
-			else if (auto jump = std::get_if<IRStatementJump>(&last->expr))
+
+			std::unordered_set<size_t> visited;
+			std::vector<size_t> worklist;
+
+			size_t entryId = function.blocks.front().id;
+			visited.insert(entryId);
+			worklist.push_back(entryId);
+
+			while (!worklist.empty())
 			{
-				AddEdge(
-					block.id,
-					labelToBlock[jump->label]
-				);
+				size_t currId = worklist.back();
+				worklist.pop_back();
+
+				for (const auto& [fromId, toId] : function.edges)
+				{
+					if (fromId == currId && visited.insert(toId).second)
+					{
+						worklist.push_back(toId);
+					}
+				}
 			}
-			else if (auto cjump = std::get_if<IRStatementCJump>(&last->expr))
-			{
-				AddEdge(block.id, labelToBlock[cjump->labelTrue]);
-				AddEdge(block.id, labelToBlock[cjump->labelFalse]);
-			}
+
+			// Remove unreachable blocks
+			std::erase_if(function.blocks, [&](const BasicBlock& b) {
+				return visited.find(b.id) == visited.end();
+				});
+
+			// Remove edges touching any pruned block
+			std::erase_if(function.edges, [&](const auto& edge) {
+				return visited.find(edge.first) == visited.end() ||
+					visited.find(edge.second) == visited.end();
+				});
+
 		}
-		*/
 		return program;
 	}
 private:
 
-	void AddEdge(size_t id, size_t block)
+
+	void AddEdge(CFG* func, size_t id, size_t to)
 	{
-		graph.edges.emplace_back(id, block);
+		func->edges.emplace_back(id, to);
 	}
-	void V(Instruction* ins)
+	void AnalyseInstruction(Instruction* ins)
 	{
-		if (std::holds_alternative<TACCJump>(ins->expr) || std::holds_alternative<TACJump>(ins->expr))
+		if (std::holds_alternative<TACCJump>(ins->expr) || std::holds_alternative<TACJump>(ins->expr) || std::holds_alternative<TACRelationalCJump>(ins->expr))
 		{
 			currentBlock.ins.push_back(ins);
 			if (currentBlock.label.empty()) {
@@ -75,8 +150,8 @@ private:
 		}
 		else if (auto label = std::get_if<TACLabel>(&ins->expr))
 		{
-			currentBlock.ins.push_back(ins);
 			FinishBlock();
+			currentBlock.ins.push_back(ins);
 			currentBlock.label = label->label;
 		}
 		else
@@ -103,7 +178,6 @@ private:
 	std::pmr::polymorphic_allocator<Instruction> alloc;
 	BasicBlock currentBlock = {};
 	int block_counter = 0;
-	std::vector<BasicBlock> blocks;
 
 	const TACProgram& instructions;
 	std::unordered_map<std::string, size_t> labelToBlock;

@@ -3,6 +3,7 @@
 #include <array>
 #include <fstream>
 #include <sstream>
+#include <filesystem>
 
 
 
@@ -102,6 +103,7 @@ int Compile(int argc, char* argv[], std::string_view assembly)
 
 	return 0;
 }
+
 int main(int argc, char* argv[])
 {
 	if (argc < 2) {
@@ -109,12 +111,13 @@ int main(int argc, char* argv[])
 			<< "Usage: cf <source_file> [options]\n\n"
 			<< "Options:\n"
 			<< "  -o <file>          Specify the output binary filename\n"
+			<< "  --dump-cfg [file]  Dump IR control-flow graph (.dot and .svg)\n"
 			<< "  -g, --debug        Enable compiler performance profiling & timers\n"
 			<< "  --print-ast        Print the Abstract Syntax Tree (AST) and exit\n"
 			<< "  --print-tac        Print the IR Lowered Tree (TAC) and exit\n"
 			<< "  --print-assembly   Print the generated x86_64 assembly code\n"
 			<< "  -O0                Disable optimization passes\n";
-		exit(EXIT_FAILURE);
+		std::exit(EXIT_FAILURE);
 	}
 
 	bool enable_profiling = false;
@@ -131,103 +134,171 @@ int main(int argc, char* argv[])
 		}
 	}
 
-	ScopedTimer totalTimer("Total Compilation", enable_profiling);
-
-	std::string inputPath = argv[1];
-
-	std::ifstream input(inputPath);
-	if (!input.is_open()) {
-		std::cerr << "Error: Could not open input file: " << inputPath << "\n";
-		exit(EXIT_FAILURE);
-	}
-
-	std::stringstream buffer;
-	buffer << input.rdbuf();
-	input.close();
-
-	std::string content = buffer.str();
-	std::vector<Token> tokens = Tokenizer::tokenize(content);
-
-	std::pmr::monotonic_buffer_resource arena((1024 * 1024) * 4); // 4 MB
-	std::pmr::polymorphic_allocator<char> genericAlloc(&arena);
-
-	Parser parser(tokens, genericAlloc);
-	auto exitNode = parser.ParseProgram();
-	if (!exitNode.has_value()) {
-		std::cerr << "Error: Parsing failed.\n";
-		exit(EXIT_FAILURE);
-	}
-
-	// --- SEMANTIC ANALYSIS ---
+	std::string assembly;
 	{
-		ScopedTimer t("Semantic Analysis", enable_profiling);
-		SemanticAnalyzer analyzer(exitNode.value(), genericAlloc);
-		analyzer.Analyze();
-	}
+		ScopedTimer totalTimer("Total Compilation", enable_profiling);
 
-	// --- CHECK FOR --print-ast ---
-	for (int i = 1; i < argc; ++i) {
-		if (std::string(argv[i]) == "--print-ast") {
-			PrintAST(exitNode.value());
-			std::cout << std::endl;
-			return 0;
+		std::string inputPath = argv[1];
+
+		std::ifstream input(inputPath);
+		if (!input.is_open()) {
+			std::cerr << "Error: Could not open input file: " << inputPath << "\n";
+			exit(EXIT_FAILURE);
 		}
-	}
 
-	MachineProgram machIns;
-	{
-		ScopedTimer t("Constant Folding & Lowering", enable_profiling);
+		std::stringstream buffer;
+		buffer << input.rdbuf();
+		input.close();
 
-		// --- CONSTANT FOLDER / OPTIMIZATIONS ---
-		auto folder = ConstantFolder(exitNode.value(), genericAlloc);
-		folder.FoldProgram(enable_optimization);
-		// --- IR LOWERING & CODEGEN ---
-		IRLowering lowerer(exitNode.value(), genericAlloc);
-		auto ir = lowerer.Lower();
+		std::string content = buffer.str();
+		std::vector<Token> tokens = Tokenizer::tokenize(content);
 
-		TACLowering tac(ir, genericAlloc);
-		auto tacInstructions = tac.Lower();
+		std::pmr::monotonic_buffer_resource arena((1024 * 1024) * 4); // 4 MB
+		std::pmr::polymorphic_allocator<char> genericAlloc(&arena);
 
+		Parser parser(tokens, genericAlloc);
+		auto exitNode = parser.ParseProgram();
+		if (!exitNode.has_value()) {
+			std::cerr << "Error: Parsing failed.\n";
+			exit(EXIT_FAILURE);
+		}
 
-		// --- CHECK FOR --print-tac ---
+		// --- SEMANTIC ANALYSIS ---
+		{
+			ScopedTimer t("Semantic Analysis", enable_profiling);
+			SemanticAnalyzer analyzer(exitNode.value(), genericAlloc);
+			analyzer.Analyze();
+		}
+
+		// --- CHECK FOR --print-ast ---
 		for (int i = 1; i < argc; ++i) {
-			if (std::string(argv[i]) == "--print-tac") {
-				PrintProgramTAC(tacInstructions);
+			if (std::string(argv[i]) == "--print-ast") {
+				PrintAST(exitNode.value());
 				std::cout << std::endl;
 				return 0;
 			}
+
 		}
-		
-		BasicBlockBuilder builder(tacInstructions, arena);
-		auto cfg = builder.Create();
 
-		PreMachineIR machine(cfg);
-		machIns = machine.Lower();
-	}
-
-	{
-		ScopedTimer t("Liveness Analysis & Register Allocation", enable_profiling);
-		LivenessAnalysis analysis;
-		for (auto& function : machIns.functions)
+		MachineProgram machIns;
 		{
-			RegisterAllocator reg;
-			auto liveInt = analysis.GetLiveIntervals(function);
-			auto data = reg.AllocateReg(liveInt, function);
+			ScopedTimer t("Constant Folding & Lowering", enable_profiling);
 
-			function.stack_size = data.first;
-			function.usedCalleeSaved = data.second;
+			// --- CONSTANT FOLDER / OPTIMIZATIONS ---
+			auto folder = ConstantFolder(exitNode.value(), genericAlloc);
+			folder.FoldProgram(enable_optimization);
+			// --- IR LOWERING & CODEGEN ---
+			IRLowering lowerer(exitNode.value(), genericAlloc);
+			auto ir = lowerer.Lower();
+
+			TACLowering tac(ir, genericAlloc);
+			auto tacInstructions = tac.Lower();
+
+
+			// --- CHECK FOR --print-tac ---
+			for (int i = 1; i < argc; ++i) {
+				if (std::string(argv[i]) == "--print-tac") {
+					PrintProgramTAC(tacInstructions);
+					std::cout << std::endl;
+					return 0;
+				}
+
+			}
+
+			BasicBlockBuilder builder(tacInstructions, arena);
+			auto cfg = builder.Create();
+
+			namespace fs = std::filesystem;
+
+			// --- CHECK FOR --dump-cfg ---
+			bool dumpCfg = false;
+			std::string output_arg;
+
+			for (int i = 1; i < argc; ++i) {
+				std::string arg = argv[i];
+				if (arg == "--dump-cfg") {
+					dumpCfg = true;
+				}
+				else if (arg == "-o" && i + 1 < argc) {
+					output_arg = argv[++i];
+				}
+			}
+
+			if (dumpCfg) {
+				fs::path dot_path = output_arg.empty() ? fs::path("cfg.dot") : fs::path(output_arg);
+				if (dot_path.extension() != ".dot") {
+					dot_path += ".dot";
+				}
+
+				fs::path svg_path = dot_path;
+				svg_path.replace_extension(".svg");
+
+				{
+					std::ofstream out(dot_path);
+					if (!out.is_open()) {
+						std::cerr << "Error: Could not open CFG output file: " << dot_path << '\n';
+						return -1;
+					}
+					std::string dot_src = DumpProgramDot(cfg);
+					out << dot_src;
+				} 
+
+				std::string cmd = "dot -Tsvg \"" + dot_path.string() + "\" -o \"" + svg_path.string() + "\"";
+				int rc = -1;
+				executeCommand(cmd.c_str(), rc); 
+				std::cout << "Wrote CFG to: " << fs::absolute(svg_path) << '\n';
+				if (rc != 0) {
+					std::remove(dot_path.c_str());
+					std::cerr << "Error: Graphviz dot failed with exit code " << rc << '\n';
+					return -1;
+				}
+				std::remove(dot_path.c_str());
+				return rc;
+			}
+
+			LivenessAnalysis analysis;
+
+			for (auto& function : cfg.functions)
+			{
+				analysis.AnalyzeAndEliminateDeadStores(function);
+				
+			}
+			PreMachineIR machine(cfg);
+			machIns = machine.Lower();
+
+		
 		}
 
-		PostMachineIR postMachIns(machIns);
-		postMachIns.Lower();
+		{
+			ScopedTimer t("Liveness Analysis & Register Allocation", enable_profiling);
+			LivenessAnalysis analysis;
+
+			
+			for (auto& function : machIns.functions)
+			{
+				RegisterAllocator reg;
+
+				auto liveInt = analysis.GetLiveIntervals(function);
+				auto data = reg.AllocateReg(liveInt, function);
+
+				size_t objectBytes = analysis.ComputeLiveStackObjectSize(function); // aligned
+				size_t spillBytes = data.first;
+				function.stack_size = Memory::AlignTo(objectBytes + spillBytes, 16);
+
+				function.usedCalleeSaved = data.second;
+			}
+
+			PostMachineIR postMachIns(machIns);
+			postMachIns.Lower();
+		}
+
+		{
+			ScopedTimer t("Assembly Generation", enable_profiling);
+			X86Generator gen(machIns);
+			assembly = gen.GenerateProgram();
+		}
 	}
 
-	std::string assembly;
-	{
-		ScopedTimer t("Assembly Generation", enable_profiling);
-		X86Generator gen(machIns);
-		assembly = gen.GenerateProgram();
-	}
 
 	return Compile(argc, argv, assembly);
 }

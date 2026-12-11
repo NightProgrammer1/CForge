@@ -32,43 +32,72 @@ struct LiveInterval
     bool crossesCall = false;
 };
 
+struct StackUseDef
+{
+    std::unordered_set<size_t> use;
+    std::unordered_set<size_t> def;
+};
+
+struct StackBlockLiveness
+{
+    StackUseDef useDefs;
+    std::unordered_set<size_t> liveIn;
+    std::unordered_set<size_t> liveOut;
+};
+
 
 class LivenessAnalysis
 {
 public:
     
 
-    std::unordered_map<size_t, BlockLiveness> Analyze(CFG& cfg)
+
+    size_t ComputeLiveStackObjectSize(MachineFunction& function) {
+		auto liveStacks = CollectLiveStackObjects(function.cfg);
+
+        
+        size_t totalBytes = 0;
+        for (const auto& obj : function.stackObjects) // replace with your StackObject container
+        {
+            if (!liveStacks.contains(obj.id))
+                continue;
+
+            // If StackObject has an `alignment` field, align before adding `obj.size`
+            totalBytes = Memory::AlignTo(totalBytes, obj.alignment);
+            totalBytes += obj.size;
+        }
+
+        return Memory::AlignTo(totalBytes, 16);
+        
+    }
+    std::unordered_map<size_t, StackBlockLiveness> AnalyzeAndEliminateDeadStores(CFG& cfg)
     {
 		info.clear();
-        // First calculate USE/DEF for every block.
+        // 1. Compute USE / DEF per block (USE before DEF on each instruction)
         for (auto& block : cfg.blocks)
         {
             auto& blockInfo = info[block.id];
 
-            for (auto ins : block.ins)
+            for (auto* ins : block.ins)
             {
-               // auto ud = Collect(ins);
-                /*                if (ud) {
-                    // USE = things used before being defined in this block
-                    for (const auto& temp : ud->use)
+                if (auto ud = Collect(ins))
+                {
+                    for (const auto& stackId : ud->stack.use)
                     {
-                        if (!blockInfo.useDefs.def.contains(temp))
-                            blockInfo.useDefs.use.insert(temp);
+                        if (!blockInfo.useDefs.def.contains(stackId))
+                            blockInfo.useDefs.use.insert(stackId);
                     }
 
-                    // DEF = everything defined in this block
-                    for (const auto& temp : ud->def)
+                    for (const auto& stackId : ud->stack.def)
                     {
-                        blockInfo.useDefs.def.insert(temp);
+                        blockInfo.useDefs.def.insert(stackId);
                     }
                 }
-                */
             }
         }
 
+        // 2. Backward fixpoint iteration for liveIn / liveOut
         bool changed = true;
-
         while (changed)
         {
             changed = false;
@@ -81,39 +110,83 @@ public:
                 auto oldLiveIn = B.liveIn;
                 auto oldLiveOut = B.liveOut;
 
-                // LiveOut = union of successor LiveIns
                 B.liveOut.clear();
-
                 for (auto successor : GetSuccessors(cfg, block.id))
                 {
-                    auto& successorInfo = info[successor];
-
-                    B.liveOut.insert(
-                        successorInfo.liveIn.begin(),
-                        successorInfo.liveIn.end()
-                    );
+                    auto succIt = info.find(successor);
+                    if (succIt != info.end())
+                    {
+                        B.liveOut.insert(succIt->second.liveIn.begin(), succIt->second.liveIn.end());
+                    }
                 }
 
-                // LiveIn = USE ∪ (LiveOut - DEF)
                 B.liveIn = B.useDefs.use;
-
-                for (auto temp : B.liveOut)
+                for (const auto& stackId : B.liveOut)
                 {
-                    if (!B.useDefs.def.contains(temp))
-                        B.liveIn.insert(temp);
+                    if (!B.useDefs.def.contains(stackId))
+                        B.liveIn.insert(stackId);
                 }
 
-                if (B.liveIn != oldLiveIn ||
-                    B.liveOut != oldLiveOut)
+                if (B.liveIn != oldLiveIn || B.liveOut != oldLiveOut)
                 {
                     changed = true;
                 }
             }
         }
 
+        // 3. Backward per-instruction walk to eliminate dead stores to StackObjects
+        for (auto& block : cfg.blocks)
+        {
+            auto live = info[block.id].liveOut;
+
+            for (size_t idx = block.ins.size(); idx-- > 0; )
+            {
+                auto* ins = block.ins[idx];
+                auto ud = Collect(ins);
+
+                if (ud && !HasSideEffects(ins) &&
+                    ud->stack.def.size() == 1 &&
+                    ud->stack.use.empty() &&
+                    ud->vreg.use.empty())
+                {
+                    size_t defStackId = *ud->stack.def.begin();
+                    if (!live.contains(defStackId))
+                    {
+                        block.ins.erase(block.ins.begin() + static_cast<std::ptrdiff_t>(idx));
+                        continue;
+                    }
+                }
+
+                if (ud)
+                {
+                    for (size_t id : ud->stack.def)
+                        live.erase(id);
+                    for (size_t id : ud->stack.use)
+                        live.insert(id);
+                }
+            }
+        }
+
         return info;
     }
+    std::unordered_set<size_t> CollectLiveStackObjects(const CFG& cfg)
+    {
+        std::unordered_set<size_t> liveStacks;
 
+        for (const auto& block : cfg.blocks)
+        {
+            for (auto* ins : block.ins)
+            {
+                if (auto ud = Collect(ins))
+                {
+                    liveStacks.insert(ud->stack.use.begin(), ud->stack.use.end());
+                    liveStacks.insert(ud->stack.def.begin(), ud->stack.def.end());
+                }
+            }
+        }
+
+        return liveStacks;
+    }
     std::vector<std::pair<Register::VReg, LiveInterval>>
         GetLiveIntervals(
             const MachineFunction& func)
@@ -136,11 +209,12 @@ public:
                 if (std::holds_alternative<TACCall>(ins->expr)) {
                     callPositions.push_back(position);
                 }
-                auto ud = Collect(ins);
+                
 
-                if (ud)
+                if (auto ud = Collect(ins))
                 {
-                    for (const auto& vreg : ud->def)
+                   
+                    for (const auto& vreg : ud->vreg.def)
                     {
                         auto& interval = intervalMap[vreg];
 
@@ -148,14 +222,14 @@ public:
                         interval.end = std::max(interval.end, position);
 
                     }
-
-                    for (const auto& vreg : ud->use)
+                    for (const auto& vreg : ud->vreg.use)
                     {
                         auto& interval = intervalMap[vreg];
-                        
+
                         interval.start = std::min(interval.start, position);
                         interval.end = std::max(interval.end, position);
                     }
+                    
                 }
                 position++;
             }
@@ -194,131 +268,140 @@ private:
 
         return successors;
     }
-    std::optional<UseDef> Collect(Instruction* ins)
+
+   
+    typedef std::variant<Register::VReg, size_t> Uses;
+
+    struct UseDefResult
     {
+        UseDef vreg;
+        StackUseDef stack;
+    };
+    static bool HasSideEffects(Instruction* ins)
+    {
+        if (!ins) return true;
+        return std::holds_alternative<TACCall>(ins->expr) ||
+            std::holds_alternative<TACMoveMem>(ins->expr) ||
+            std::holds_alternative<TACReturn>(ins->expr) ||
+            std::holds_alternative<TACJump>(ins->expr) ||
+            std::holds_alternative<TACCJump>(ins->expr) ||
+            std::holds_alternative<TACRelationalCJump>(ins->expr);
+    }
+    static void AddDef(UseDefResult& out, const std::optional<Uses>& item)
+    {
+        if (!item) return;
+        if (auto vreg = std::get_if<Register::VReg>(&*item))
+        {
+            out.vreg.def.insert(*vreg);
+        }
+        else if (auto stackId = std::get_if<size_t>(&*item))
+        {
+            out.stack.def.insert(*stackId);
+        }
+    }
+
+    static void AddUse(UseDefResult& out, const std::optional<Uses>& item)
+    {
+        if (!item) return;
+        if (auto vreg = std::get_if<Register::VReg>(&*item))
+        {
+            out.vreg.use.insert(*vreg);
+        }
+        else if (auto stackId = std::get_if<size_t>(&*item))
+        {
+            out.stack.use.insert(*stackId);
+        }
+    }
+
+    std::optional<UseDefResult> Collect(Instruction* ins)
+    {
+        if (!ins) return {};
+        UseDefResult out;
 
         if (auto move = std::get_if<TACMove>(&ins->expr))
         {
-            UseDef ud;
-
-            // destination
-            if (auto u = CollectUses(move->dst))
-                ud.def.insert(*u);
-            // source
-            if(auto u = CollectUses(move->src))
-                ud.use.insert(*u);
-
-            return ud;
+            AddDef(out, CollectUses(move->dst));
+            AddUse(out, CollectUses(move->src));
+            return out;
         }
         else if (auto move = std::get_if<TACMoveMem>(&ins->expr))
         {
-            UseDef ud;
-
-            // destination
-            if (auto u = CollectUses(move->dst))
-                ud.def.insert(*u);
-            // source
-            if (auto u = CollectUses(move->src))
-                ud.use.insert(*u);
-
-            return ud;
+            // Writing to memory reads the destination address/pointer and source value,
+            // rather than directly overwriting a single StackObject slot.
+            AddUse(out, CollectUses(move->dst));
+            AddUse(out, CollectUses(move->src));
+            return out;
         }
         else if (auto addressOf = std::get_if<TACAddressOf>(&ins->expr))
         {
-            UseDef ud;
-
-            // destination
-            if (auto u = CollectUses(addressOf->dst))
-                ud.def.insert(*u);
-            // source
-            if (auto u = CollectUses(addressOf->object))
-                ud.use.insert(*u);
-
-            return ud;
+            AddDef(out, CollectUses(addressOf->dst));
+            // Taking &obj keeps the StackObject alive as a use.
+            AddUse(out, CollectUses(addressOf->object));
+            return out;
         }
         else if (auto bin = std::get_if<TACBinop>(&ins->expr))
         {
-            UseDef ud;
-
-            if (auto u = CollectUses(bin->dst))
-                ud.def.insert(*u);
-            // source
-            if(auto u = CollectUses(bin->left))
-                ud.use.insert(*u);
-            if(auto u = CollectUses(bin->right))
-                ud.use.insert(*u);
-
-
-            return ud;
+            AddDef(out, CollectUses(bin->dst));
+            AddUse(out, CollectUses(bin->left));
+            AddUse(out, CollectUses(bin->right));
+            return out;
         }
         else if (auto cjump = std::get_if<TACCJump>(&ins->expr))
         {
-            UseDef ud;
-            if(auto u = CollectUses(cjump->cond))
-                ud.use.insert(*u);
-
-            return ud;
+            AddUse(out, CollectUses(cjump->cond));
+            return out;
         }
         else if (auto rcjump = std::get_if<TACRelationalCJump>(&ins->expr))
         {
-            UseDef ud;
-            if (auto u = CollectUses(rcjump->left))
-                ud.use.insert(*u);
-            if (auto u = CollectUses(rcjump->right))
-                ud.use.insert(*u);
-
-            return ud;
+            AddUse(out, CollectUses(rcjump->left));
+            AddUse(out, CollectUses(rcjump->right));
+            return out;
         }
         else if (auto ret = std::get_if<TACReturn>(&ins->expr))
         {
-            UseDef ud;
-            if(auto u = CollectUses(ret->value))
-                ud.use.insert(*u);
-
-            return ud;
+            if (ret->value)
+                AddUse(out, CollectUses(ret->value));
+            return out;
         }
         else if (auto call = std::get_if<TACCall>(&ins->expr))
         {
-            UseDef ud;
-            if (auto u = CollectUses(call->dst))
-                ud.def.insert(*u);
+            if (call->dst)
+                AddDef(out, CollectUses(call->dst));
             for (auto arg : call->args)
             {
-                if (auto u = CollectUses(arg))
-                    ud.use.insert(*u);
+                if (arg)
+                    AddUse(out, CollectUses(arg));
             }
-         
-            return ud;
+            return out;
         }
         else if (auto load = std::get_if<TACLoad>(&ins->expr))
         {
-            UseDef ud;
-            if (auto u = CollectUses(load->dst))
-                ud.def.insert(*u);
-            if (auto u = CollectUses(load->src))
-                ud.use.insert(*u);
-
-            return ud;
+            AddDef(out, CollectUses(load->dst));
+            AddUse(out, CollectUses(load->src));
+            return out;
         }
+
         return {};
     }
 
-    std::optional<Register::VReg> CollectUses(IRExpr* src)
+    std::optional<Uses> CollectUses(IRExpr* src)
     {
+        if (!src) return {};
+
         if (auto temp = std::get_if<IRExprTemp>(&src->expr))
         {
             return temp->virtualRegister;
         }
         else if (auto mem = std::get_if<IRExprMem>(&src->expr))
         {
-            return { CollectUses(mem->address) };
+            return CollectUses(mem->address);
         }
         else if (auto stack = std::get_if<IRExprStackObject>(&src->expr))
         {
-            return {};
+            return stack->id.id;
         }
 
         return {};
     }
-    std::unordered_map<size_t, BlockLiveness> info;
+    std::unordered_map<size_t, StackBlockLiveness> info;
 };

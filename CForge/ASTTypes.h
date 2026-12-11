@@ -230,6 +230,7 @@ struct Parameter
 struct NodeFunction
 {
 	std::string name;
+	std::string returnLabel = "";
 	std::vector<Parameter> parameters;
 	std::optional<NodeBlock> body;
 	QualifiedType retType;

@@ -15,7 +15,9 @@
 - [Supported Language Subset](#supported-language-subset)
 - [Roadmap](#roadmap)
 - [Source Code Example](#source-code-example)
+- [Benchmarks](#benchmarks)
 - [Usage & CLI Flags](#usage-cli-flags)
+- [CFG & IR Representation](#cfg-and-ir-representation)
 
 ---
 
@@ -63,13 +65,13 @@
 
 ### Roadmap
 
-| Status | Feature / Milestone | Details |
-| :--- | :--- | :--- |
-| ✅ **Done** | Additional C Keywords | Support for `switch`, `typedef`, and `sizeof` |
-| ✅ **Planned** | Ternary Operator | Conditional `?:` expression parsing and lowering |
-| ✅ **Planned** | Type System Polish | Implicit type conversions (e.g., function integer return types) |
-| 🧪 **Planned** | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup |
-| 🧩 **Planned** | User-Defined Aggregates | Implementing `struct` definitions, layout, and member access |
+| Status         | Feature / Milestone                | Details                                                         |
+|:-------------- |:---------------------------------- |:--------------------------------------------------------------- |
+| ✅ **Done**     | Additional C Keywords              | Support for `switch`, `typedef`, and `sizeof`                   |
+| ✅ **Done**     | Ternary Operator                   | Conditional `?:` expression parsing and lowering                |
+| ✅ **Done**     | Type System Polish                 | Implicit type conversions (e.g., function integer return types) |
+| 🧪 **Planned** | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup             |
+| 🧩 **Planned** | User-Defined Aggregates            | Implementing `struct` definitions, layout, and member access    |
 
 ---
 
@@ -105,9 +107,19 @@ int main() {
 
 ---
 
-### Compilers Profile
+### CFG & IR Representation
 
-![profile.png](Images/profile.png)
+![cfg.svg](C:\Users\james\source\repos\CForge\Images\cfg.svg)
+
+### Benchmarks
+
+| Operation                               | Time (ms) |
+| --------------------------------------- | --------- |
+| Semantic Analysis                       | 0.087     |
+| Constant Folding                        | 0.530     |
+| Liveness Analysis & Register Allocation | 0.171     |
+| Assembly Generation                     | 0.127     |
+| Total Compilation Time                  | 1.874     |
 
 ---
 
@@ -120,14 +132,16 @@ Compile source files directly from the command line using the `cf` binary:
 cf input.c
 # Compile and specify a custom output filename
 cf input.c -o custom_output
+# Dump CFG (.dot and .svg) with default or custom base name
+cf input.c --dump-cfg || cf input.c --dump-cfg cfg_out
 # Print the generated Abstract Syntax Tree (AST) and exit early
 cf input.c --print-ast
 # Print the generated Three-Address Code (TAC), IR Lowered Tree and exit early
 cf input.c --print-tac
 # Print the generated x86-64 assembly during compilation
 cf input.c --print-assembly
-# Print the debug information (compile speed, ect)
+# Print the debug information (compile speed, etc.)
 cf input.c -g || cf input.c --debug
-# Disable all Optimizations
+# Disable all optimizations
 cf input.c -O0
 ```

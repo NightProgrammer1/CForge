@@ -1,13 +1,21 @@
+int add(int a, int b) {
+    return a + b;
+}
+
 int main() {
-    int arr[3];
-    arr[0] = 100;
-    arr[1] = 200;
-    arr[2] = 300;
+    // Stack-allocated array & indexing
+    int arr[2];
+    arr[0] = 10;
+    arr[1] = 20;
 
-    int* ptr = &arr[0];
-    ptr = ptr + 2;
-    *ptr = 400;
+    // Function call & basic arithmetic
+    int res = add(arr[0], arr[1]);
 
+    // Conditional branching (if statement)
+    if (res > 25) {
+        res = res + 5;
+    }
 
-    return arr[0] + arr[1] + arr[2];
+    // Expected Exit Code: (10 + 20) + 5 = 35
+    return res;
 }

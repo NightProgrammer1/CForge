@@ -21,7 +21,7 @@ add_executable(cf
     "PostMachineInstruction.h"
     "ConstantFolder.h"
     "ASTEvaluator.h" 
-    "ASTTypes.h" "parser.cpp" "token.h" "ConstantFolder.cpp" "SemanticAnalyzer.cpp" )
+    "ASTTypes.h" "parser.cpp" "token.h" "ConstantFolder.cpp" "SemanticAnalyzer.cpp"  "ConstantPropagation.h")
 
 # Set C++20 standard
 if (CMAKE_VERSION VERSION_GREATER 3.12)

@@ -50,6 +50,15 @@ public:
 			{
 				GenerateBlock(block, function);
 			}
+			//Epilogue
+
+			for (auto it = function.usedCalleeSaved.rbegin(); it != function.usedCalleeSaved.rend(); ++it) {
+				Emit("pop " + std::string(Register::RegToString(*it)) + "\n");
+			}
+			_output << "    mov rsp, rbp\n";
+			_output << "    pop rbp\n";
+			_output << "    ret\n";
+			break;
 		}
 		
 		return _output.str();
@@ -201,6 +210,7 @@ private:
 	void GenerateAssembly(const MachineInstruction& ins, const MachineFunction& fnContext)
 	{
 		using namespace Memory;
+
 		switch (ins.opcode)
 		{
 		case MachineOpcode::MOV:
@@ -488,8 +498,8 @@ private:
 		}
 		case MachineOpcode::LABEL:
 		{
-			if (ins.operands.size() < 1) { return; }
-			_output << "    "; EmitOperand(ins.operands[0]);
+			assert(ins.operands.size() >= 1 && "Instruction is missing operands");
+			EmitOperand(ins.operands[0]);
 			_output << ":\n";
 			break;
 		}
@@ -499,21 +509,8 @@ private:
 		}
 		case MachineOpcode::RET:
 		{
-			//Epilogue
-			size_t pushedBytes = fnContext.usedCalleeSaved.size() * 8;
-			size_t alignedTotal = AlignStackSize(fnContext.stack_size + pushedBytes);
-			size_t subBytes = alignedTotal - pushedBytes;
-			if (subBytes > 0) {
-				//Emit("add rsp, " + std::to_string(subBytes) + "\n");
-			}
-			for (auto it = fnContext.usedCalleeSaved.rbegin(); it != fnContext.usedCalleeSaved.rend(); ++it) {
-				Emit("pop " + std::string(Register::RegToString(*it)) + "\n");
-			}
 
-			_output << "    mov rsp, rbp\n";
-			_output << "    pop rbp\n";
-			_output << "    ret\n";
-			break;
+			
 		}
 		default:
 			return;

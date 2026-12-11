@@ -109,6 +109,12 @@ namespace Register {
 
 namespace Memory
 {
+
+	size_t AlignTo(size_t value, size_t align)
+	{
+		if (align <= 1) return value;
+		return (value + align - 1) & ~(align - 1);
+	}
 	enum class OperandSize {
 		Byte = 1,
 		Word = 2,

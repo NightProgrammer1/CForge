@@ -4,6 +4,7 @@
 #include <memory>
 #include <array>
 #include <set>
+#include <unordered_set>
 
 struct MachineOperand;
 enum class MachineOpcode
@@ -185,6 +186,7 @@ struct MachineFunction
     std::string name;
     std::vector<Register::VReg> parameters;
     std::vector<MachineBasicBlock> blocks;
+    std::unordered_set<Register::StackObject> stackObjects;
     size_t stack_size = 0;
     std::set<Register::Reg> usedCalleeSaved;
 	CFG cfg;
@@ -212,6 +214,7 @@ public:
 			machFunc.parameters = function.parameters;
 			machFunc.stack_size = function.stackSize;
 
+            stackObjects.clear();
 			for (auto& block : function.blocks)
 			{
 				ins.clear();
@@ -224,6 +227,7 @@ public:
 			}
 			machFunc.cfg = function;
 			machFunc.name = function.name;
+			machFunc.stackObjects = stackObjects;
 			ins.clear();
 			machProg.functions.push_back(std::move(machFunc));
 			
@@ -272,6 +276,8 @@ private:
         else if (auto object = std::get_if<IRExprStackObject>(&expr->expr))
         {
             assert(expr->type && "ICE: Missing type in IRExprStackObject");
+
+			stackObjects.insert(object->id);
             return MachineOperand::StackSlot(object->id.offset, expr->type.Size(), !expr->type.base_type->is_signed);
         }
         else if (auto global = std::get_if<IRExprGlobal>(&expr->expr))
@@ -763,8 +769,9 @@ private:
     return MachineOpcode::JNE;
 }
     
-    Register::Reg SCRATCH = Register::Reg::R11;
+    std::unordered_set<Register::StackObject> stackObjects;
     std::vector<MachineInstruction> ins;
+    Register::Reg SCRATCH = Register::Reg::R11;
     CFGProgram& cfg;
 
 };

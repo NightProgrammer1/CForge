@@ -86,7 +86,7 @@ public:
 		}
 		*/
 
-		return std::make_pair(ins.stack_size, std::move(usedCalleeSavedRegs) );
+		return std::make_pair(0, std::move(usedCalleeSavedRegs) );
 	}
 	
 private:

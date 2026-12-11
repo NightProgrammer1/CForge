@@ -648,8 +648,9 @@ private:
 			{
 				auto src = irLowering->LowerExpr(*_return.expr);
 				auto casted = irLowering->CastTo(src, _return.retType);
-
 				irLowering->Emit(IRStatementReturn{ casted });
+
+				irLowering->Emit(IRStatementJump{ irLowering->currentFunctionReturnLabel });
 			}
 			void operator()(NodeStatementAssignment& assign)
 			{
@@ -855,7 +856,7 @@ private:
 	{
 		statements.clear();
 		IRFunction irFunction;
-
+		currentFunctionReturnLabel = "L_return_" + func->name;
 		irFunction.name = func->name;
 		irFunction.returnType = func->retType;
 		irFunction.stackSize = func->stack_size;
@@ -873,11 +874,14 @@ private:
 			Emit(IRStatementReturn{ nullptr });
 
 		}
+
+		Emit(IRStatementLabel{ currentFunctionReturnLabel });
 		irFunction.statements = std::move(statements);
 		tree.functions.push_back(std::move(irFunction));
 	}
 	std::vector<std::string> breakLabels;
 	std::vector<std::string> continueLabels;
+	std::string currentFunctionReturnLabel;
 	const NodeProg& ast;
 	std::vector<IRStatement*> statements;
 	std::pmr::polymorphic_allocator<char>& _allocator;

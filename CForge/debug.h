@@ -363,6 +363,11 @@ void PrintAST(const NodeProg& prog) {
 }
 
 
+//--------------------------------------------------------------------------------------------------------------//
+//                                                                                                              //
+//                                                IR			                                                //
+//                                                                                                              //
+//--------------------------------------------------------------------------------------------------------------//
 void PrintIRNode(const IRExpr* expr, const std::string& prefix, bool is_last) {
 	if (!expr) return;
 	std::string type_suffix = "";
@@ -600,4 +605,364 @@ void PrintProgramTAC(const TACProgram& program) {
 		bool last_func = (i == program.functions.size() - 1);
 		PrintFunctionTAC(program.functions[i], last_func);
 	}
+}
+
+//--------------------------------------------------------------------------------------------------------------//
+//                                                                                                              //
+//                                                   CFG			                                            //
+//                                                                                                              //
+//--------------------------------------------------------------------------------------------------------------//
+
+/*
+std::variant<IRExprConst,
+				IRExprName  ,
+				IRExprTemp  ,
+				IRExprStackObject,
+				IRExprBinop ,
+				IRExprMem   ,
+				IRExprDereference,
+				IRExprAddressOf,
+				IRExprCall  ,
+				IRExprESEQ,
+				IRExprGlobal> expr;
+				*/
+//typedef std::variant<TACBinop, TACMove, TACMoveMem, TACLoad, TACAddressOf, TACRelationalCJump, TACCJump, TACJump, TACLabel, TACCall, TACReturn> AnyInstuction;
+
+void DumpIRExpr(IRExpr* expr, std::stringstream& _output) {
+	if (!expr) {
+		_output << "<null>";
+		return;
+	}
+
+	struct Visitor {
+		std::stringstream& _output;
+
+		void operator()(const IRExprConst& value) {
+			std::visit([this](const auto& v) { _output << v; }, value.data);
+		}
+
+		void operator()(const IRExprName& name) {
+			_output << name.name;
+		}
+
+		void operator()(const IRExprTemp& temp) {
+			_output << "t" << temp.virtualRegister.id;
+		}
+
+		void operator()(const IRExprStackObject& stackObj) {
+			_output << "[ rbp - " << stackObj.id.offset << "]";
+		}
+
+		void operator()(const IRExprBinop& binop) {
+			_output << "(";
+			DumpIRExpr(binop.left, _output);
+			if (auto op = std::get_if<BinaryOp>(&binop.op)) {
+				_output << " " << BinaryOpToString(*op) << " ";
+			}
+			else if (auto op = std::get_if<RelationalOp>(&binop.op)) {
+				_output << " " << RelationalOpToString(*op) << " ";
+			}
+			DumpIRExpr(binop.right, _output);
+			_output << ")";
+		}
+
+		void operator()(const IRExprMem& mem) {
+			_output << "mem[";
+			DumpIRExpr(mem.address, _output);
+			_output << "]";
+		}
+
+		void operator()(const IRExprDereference& deref) {
+			_output << "*(";
+			DumpIRExpr(deref.address, _output);
+			_output << ")";
+		}
+
+		void operator()(const IRExprAddressOf& addr) {
+			_output << "&(";
+			DumpIRExpr(addr.object, _output);
+			_output << ")";
+		}
+
+		void operator()(const IRExprCall& call) {
+			if (call.dst) {
+				DumpIRExpr(call.dst, _output);
+				_output << " = ";
+			}
+			DumpIRExpr(call.func, _output);
+			_output << "(";
+			for (size_t i = 0; i < call.args.size(); ++i) {
+				if (i > 0) {
+					_output << ", ";
+				}
+				DumpIRExpr(call.args[i], _output);
+			}
+			_output << ")";
+		}
+
+		void operator()(const IRExprESEQ& eseq) {
+			_output << "eseq(";
+			DumpIRExpr(eseq.expr, _output);
+			_output << ")";
+		}
+
+		void operator()(const IRExprGlobal& global) {
+			_output << "@" << global.name;
+		}
+	} visitor{ _output };
+
+	std::visit(visitor, expr->expr);
+}
+// Escape characters that break DOT string/label literals.
+inline std::string EscapeDot(const std::string& s) {
+	std::string out;
+	out.reserve(s.size());
+	for (char c : s) {
+		switch (c) {
+		case '"':  out += "\\\""; break;
+		case '\\': out += "\\\\"; break;
+		case '\n': out += "\\l";  break; // left-align lines in DOT labels
+		default:   out += c;      break;
+		}
+	}
+	return out;
+}
+
+void DumpInstructions(const std::vector<Instruction*>& ins, std::stringstream& out) {
+	struct OpVisitor {
+		std::stringstream& out;
+
+		void operator()(BinaryOp op) const {
+			switch (op) {
+			case BinaryOp::Add: out << "+"; break;
+			case BinaryOp::Sub: out << "-"; break;
+			case BinaryOp::Mul: out << "*"; break;
+			case BinaryOp::Div: out << "/"; break;
+			case BinaryOp::Mod: out << "%"; break;
+			case BinaryOp::Shl: out << "<<"; break;
+			case BinaryOp::Shr: out << ">>"; break;
+			}
+		}
+
+		void operator()(RelationalOp op) const {
+			switch (op) {
+			case RelationalOp::Equal:        out << "=="; break;
+			case RelationalOp::NotEqual:     out << "!="; break;
+			case RelationalOp::Less:         out << "<";  break;
+			case RelationalOp::LessEqual:    out << "<="; break;
+			case RelationalOp::Greater:      out << ">";  break;
+			case RelationalOp::GreaterEqual: out << ">="; break;
+			}
+		}
+	};
+
+	struct Visitor {
+		std::stringstream& out;
+
+		void operator()(const TACBinop& binop) const {
+			DumpIRExpr(binop.dst, out);
+			out << " = ";
+			DumpIRExpr(binop.left, out);
+			out << " ";
+			std::visit(OpVisitor{ out }, binop.op);
+			out << " ";
+			DumpIRExpr(binop.right, out);
+		}
+
+		void operator()(const TACMove& mov) const {
+			out << "mov ";
+			DumpIRExpr(mov.dst, out);
+			out << ", ";
+			DumpIRExpr(mov.src, out);
+		}
+
+		void operator()(const TACMoveMem& mem) const {
+			out << "mov [";
+			DumpIRExpr(mem.dst, out);
+			out << "], ";
+			DumpIRExpr(mem.src, out);
+		}
+
+		void operator()(const TACLoad& load) const {
+			out << "mov ";
+			DumpIRExpr(load.dst, out);
+			out << ", [";
+			DumpIRExpr(load.src, out);
+			out << "]";
+		}
+
+		void operator()(const TACAddressOf& addr) const {
+			out << "lea ";
+			DumpIRExpr(addr.dst, out);
+			out << ", &(";
+			DumpIRExpr(addr.object, out);
+			out << ")";
+		}
+
+		void operator()(const TACRelationalCJump& cj) const {
+			out << "cmp ";
+			DumpIRExpr(cj.left, out);
+			out << ", ";
+			DumpIRExpr(cj.right, out);
+			out << "\n";
+			switch (cj.op) {
+			case RelationalOp::Equal:        out << "je ";  break;
+			case RelationalOp::NotEqual:     out << "jne "; break;
+			case RelationalOp::Less:         out << "jl ";  break;
+			case RelationalOp::LessEqual:    out << "jle "; break;
+			case RelationalOp::Greater:      out << "jg ";  break;
+			case RelationalOp::GreaterEqual: out << "jge "; break;
+			}
+			out << cj.labelFalse;
+		}
+
+		void operator()(const TACCJump& cj) const {
+			out << "jz ";
+			DumpIRExpr(cj.cond, out);
+			out << ", " << cj.labelFalse;
+		}
+
+		void operator()(const TACJump& jmp) const {
+			out << "jmp " << jmp.label;
+		}
+
+		void operator()(const TACLabel& lbl) const {
+		}
+
+		void operator()(const TACCall& call) const {
+			if (call.dst) {
+				DumpIRExpr(call.dst, out);
+				out << " = ";
+			}
+			out << "call " << call.function << "(";
+			for (size_t i = 0; i < call.args.size(); ++i) {
+				if (i > 0) out << ", ";
+				DumpIRExpr(call.args[i], out);
+			}
+			out << ")";
+		}
+
+		void operator()(const TACReturn& ret) const {
+			if (ret.value) {
+				out << "mov eax, ";
+				DumpIRExpr(ret.value, out);
+				out << "\n";
+			}
+		}
+	};
+
+	for (const auto* instruction : ins) {
+		if (!instruction) continue;
+		std::stringstream line;
+		std::visit(Visitor{ line }, instruction->expr);
+		std::string text = line.str();
+
+		if (!text.empty()) {
+			out << EscapeDot(text) << "\\l";
+		}
+	}
+}
+
+
+std::string DumpCFGBody(const CFG& cfg, const std::string& prefix) {
+	std::stringstream out;
+
+	// 1. Emit basic blocks as nodes (prefix IDs so functions never collide)
+	for (size_t i = 0; i < cfg.blocks.size(); ++i) {
+		const auto& block = cfg.blocks[i];
+		std::string safeLabel = EscapeDot(block.label);
+		std::string nodeId = prefix + "_BB" + std::to_string(i);
+
+		std::stringstream body;
+		body << safeLabel << ":\\l";
+		DumpInstructions(block.ins, body);
+
+		if (!cfg.blocks.empty() && i == cfg.blocks.size() - 1) {
+			body << "mov rsp, rbp\\l";
+			body << "pop rbp\\l";
+			body << "ret\\l";
+		}
+
+		out << "    \"" << EscapeDot(nodeId) << "\" [label=\""
+			<< body.str() << "\"];\n";
+	}
+	out << "\n";
+
+	// 2. Count outgoing edges per source block id
+	std::unordered_map<size_t, size_t> outDegree;
+	for (const auto& [from, to] : cfg.edges) {
+		outDegree[from]++;
+	}
+
+	std::unordered_map<size_t, size_t> seenOutEdge;
+
+	// 3. Emit edges
+	for (const auto& [from, to] : cfg.edges) {
+		auto srcIt = std::find_if(cfg.blocks.begin(), cfg.blocks.end(),
+			[&](const BasicBlock& b) { return b.id == from; });
+		auto dstIt = std::find_if(cfg.blocks.begin(), cfg.blocks.end(),
+			[&](const BasicBlock& b) { return b.id == to; });
+
+		if (srcIt == cfg.blocks.end() || dstIt == cfg.blocks.end()) {
+			continue;
+		}
+
+		size_t srcIdx = static_cast<size_t>(std::distance(cfg.blocks.begin(), srcIt));
+		size_t dstIdx = static_cast<size_t>(std::distance(cfg.blocks.begin(), dstIt));
+
+		std::string srcId = prefix + "_BB" + std::to_string(srcIdx);
+		std::string dstId = prefix + "_BB" + std::to_string(dstIdx);
+
+		size_t edgeIdx = seenOutEdge[from]++;
+		const char* color = "#6e7681";
+		if (outDegree[from] == 2) {
+			color = (edgeIdx == 0) ? "#2ea043" : "#f85149";
+		}
+
+		out << "    \"" << EscapeDot(srcId) << "\" -> \""
+			<< EscapeDot(dstId) << "\" [color=\"" << color << "\"];\n";
+	}
+
+	return out.str();
+}
+
+std::string DumpProgramDot(const CFGProgram& program) {
+	std::stringstream out;
+	out << "digraph ProgramCFG {\n"
+		<< "  bgcolor=\"#f5f5f5\";\n"
+		<< "  compound=true;\n"
+		<< "  node [\n"
+		<< "    shape=box,\n"
+		<< "    style=\"filled\",\n"
+		<< "    fillcolor=\"#ffffff\",\n"
+		<< "    color=\"#30363d\",\n"
+		<< "    fontcolor=\"#111111\",\n"
+		<< "    fontname=\"monospace\",\n"
+		<< "    fontsize=10\n"
+		<< "  ];\n"
+		<< "  edge [\n"
+		<< "    fontname=\"monospace\",\n"
+		<< "    fontsize=9,\n"
+		<< "    fontcolor=\"#333333\"\n"
+		<< "  ];\n\n";
+
+	for (size_t i = 0; i < program.functions.size(); ++i) {
+		const auto& func = program.functions[i];
+		std::string baseName = func.name.empty() ? "func" : func.name;
+		std::string prefix = "f" + std::to_string(i) + "_" + baseName;
+
+		out << "  subgraph \"cluster_" << EscapeDot(prefix) << "\" {\n"
+			<< "    label=\"" << EscapeDot(baseName) << "\";\n"
+			<< "    style=\"rounded,filled\";\n"
+			<< "    fillcolor=\"#ebebeb\";\n"
+			<< "    color=\"#8c959f\";\n"
+			<< "    fontname=\"monospace\";\n"
+			<< "    fontsize=11;\n\n";
+
+		out << DumpCFGBody(func, prefix);
+		out << "  }\n\n";
+	}
+
+	out << "}\n";
+	return out.str();
 }
