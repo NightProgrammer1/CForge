@@ -109,7 +109,7 @@ int main() {
 
 ### CFG & IR Representation
 
-![cfg.svg](C:\Users\james\source\repos\CForge\Images\cfg.svg)
+![cfg.svg](Images/cfg.svg)
 
 ### Benchmarks
 

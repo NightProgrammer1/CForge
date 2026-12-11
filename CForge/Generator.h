@@ -58,7 +58,6 @@ public:
 			_output << "    mov rsp, rbp\n";
 			_output << "    pop rbp\n";
 			_output << "    ret\n";
-			break;
 		}
 		
 		return _output.str();
