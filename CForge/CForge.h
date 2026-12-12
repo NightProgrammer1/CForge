@@ -22,8 +22,8 @@
 #include "PreMachineInstruction.h"
 #include "PostMachineInstruction.h"
 #include "ConstantFolder.h"
+#include "IRConstantFolder.h"
 #include "debug.h"
-
 
 #define NASM_FORMAT "elf64"
 

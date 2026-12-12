@@ -8,7 +8,7 @@
 #include <string>
 #include <iostream>
 #include <cassert>
-#include <cstdint>
+#include <stdint.h>
 
 struct NodeExpr;
 struct Symbol;

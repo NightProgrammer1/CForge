@@ -1,6 +1,6 @@
 #pragma once
 #include "IRTypes.h"
-
+#include <unordered_map>
 
 
 
@@ -242,10 +242,24 @@ private:
 				else if (auto mem = std::get_if<IRExprMem>(&move.dst->expr))
 				{
 					auto address = tacLowering->LowerExpr(mem->address);
-
 					tacLowering->Emit(
 						TACMoveMem{ address, src }
 					);
+					return;
+					if (auto stackObj = std::get_if<IRExprStackObject>(&mem->address->expr))
+					{
+
+						auto temp = tacLowering->_allocator.new_object<IRExpr>(IRExprTemp{ Register::VReg{ ValueID::Create() } }, move.dst->type);
+						tacLowering->Emit(
+							TACLoad{ temp, address }
+						);
+						tacLowering->Emit(
+							TACMoveMem{ temp, src }
+						);
+					}
+					else {
+						
+					}
 				}
 				else
 				{

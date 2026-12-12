@@ -208,6 +208,9 @@ int main(int argc, char* argv[])
 			BasicBlockBuilder builder(tacInstructions, arena);
 			auto cfg = builder.Create();
 
+			IRConstantFolder constantFolder(cfg, genericAlloc);
+			constantFolder.FoldConstants(enable_optimization);
+
 			namespace fs = std::filesystem;
 
 			// --- CHECK FOR --dump-cfg ---
@@ -222,6 +225,16 @@ int main(int argc, char* argv[])
 				else if (arg == "-o" && i + 1 < argc) {
 					output_arg = argv[++i];
 				}
+			}
+
+			
+
+			LivenessAnalysis analysis;
+
+			for (auto& function : cfg.functions)
+			{
+				analysis.AnalyzeAndEliminateDeadStores(function);
+				
 			}
 
 			if (dumpCfg) {
@@ -241,11 +254,11 @@ int main(int argc, char* argv[])
 					}
 					std::string dot_src = DumpProgramDot(cfg);
 					out << dot_src;
-				} 
+				}
 
 				std::string cmd = "dot -Tsvg \"" + dot_path.string() + "\" -o \"" + svg_path.string() + "\"";
 				int rc = -1;
-				executeCommand(cmd.c_str(), rc); 
+				executeCommand(cmd.c_str(), rc);
 				std::cout << "Wrote CFG to: " << fs::absolute(svg_path) << '\n';
 				if (rc != 0) {
 					std::remove(dot_path.c_str());
@@ -256,13 +269,6 @@ int main(int argc, char* argv[])
 				return rc;
 			}
 
-			LivenessAnalysis analysis;
-
-			for (auto& function : cfg.functions)
-			{
-				analysis.AnalyzeAndEliminateDeadStores(function);
-				
-			}
 			PreMachineIR machine(cfg);
 			machIns = machine.Lower();
 

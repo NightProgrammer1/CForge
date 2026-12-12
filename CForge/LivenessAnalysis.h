@@ -167,6 +167,7 @@ public:
             }
         }
 
+        EraseDeadInstructions(cfg);
         return info;
     }
     std::unordered_set<size_t> CollectLiveStackObjects(const CFG& cfg)
@@ -256,6 +257,96 @@ public:
         return intervals;
     }
 private:
+
+	void EraseDeadInstructions(CFG& function) {
+        // Collect temp IDs that are actually read (used) anywhere in the function
+        std::unordered_set<size_t> usedTemps;
+        CollectUsedTemps(function, usedTemps);
+
+        // Erase pure temp-defining instructions whose dst temp is never read
+        for (auto& block : function.blocks) {
+            for (size_t i = block.ins.size(); i-- > 0; ) {
+                Instruction* ins = block.ins[i];
+                if (!ins) continue;
+
+                if (auto* bin = std::get_if<TACBinop>(&ins->expr)) {
+                    if (auto* temp = std::get_if<IRExprTemp>(&bin->dst->expr)) {
+                        if (!usedTemps.contains(temp->virtualRegister.id)) {
+                            block.ins.erase(block.ins.begin() + static_cast<ptrdiff_t>(i));
+                        }
+                    }
+                }
+                else if (auto* mv = std::get_if<TACMove>(&ins->expr)) {
+                    if (auto* temp = std::get_if<IRExprTemp>(&mv->dst->expr)) {
+                        if (!usedTemps.contains(temp->virtualRegister.id)) {
+                            block.ins.erase(block.ins.begin() + static_cast<ptrdiff_t>(i));
+                        }
+                    }
+                }
+            }
+        }
+	}
+    void CollectUsedTemps(const CFG& function, std::unordered_set<size_t>& usedTemps) const {
+        auto addOperandTemps = [&](const IRExpr* expr) {
+            if (!expr) return;
+            if (const auto* t = std::get_if<IRExprTemp>(&expr->expr)) {
+                usedTemps.insert(t->virtualRegister.id);
+            }
+            else if (const auto* mem = std::get_if<IRExprMem>(&expr->expr)) {
+                if (mem->address) {
+                    if (const auto* addrTemp = std::get_if<IRExprTemp>(&mem->address->expr)) {
+                        usedTemps.insert(addrTemp->virtualRegister.id);
+                    }
+                }
+            }
+            else if (const auto* addr = std::get_if<IRExprAddressOf>(&expr->expr)) {
+                if (addr->object) {
+                    if (const auto* objTemp = std::get_if<IRExprTemp>(&addr->object->expr)) {
+                        usedTemps.insert(objTemp->virtualRegister.id);
+                    }
+                }
+            }
+            };
+
+        for (const auto& block : function.blocks) {
+            for (const auto* ins : block.ins) {
+                if (!ins) continue;
+
+                if (const auto* bin = std::get_if<TACBinop>(&ins->expr)) {
+                    addOperandTemps(bin->left);
+                    addOperandTemps(bin->right);
+                }
+                else if (const auto* move = std::get_if<TACMove>(&ins->expr)) {
+                    addOperandTemps(move->src);
+                    // If move->dst writes through memory rather than a bare temp, its address is read.
+                    if (move->dst && !std::holds_alternative<IRExprTemp>(move->dst->expr)) {
+                        addOperandTemps(move->dst);
+                    }
+                }
+                else if (const auto* moveMem = std::get_if<TACMoveMem>(&ins->expr)) {
+                    addOperandTemps(moveMem->src);
+                    addOperandTemps(moveMem->dst);
+                }
+                else if (const auto* load = std::get_if<TACLoad>(&ins->expr)) {
+                    addOperandTemps(load->src);
+                }
+                else if (const auto* addrOf = std::get_if<TACAddressOf>(&ins->expr)) {
+                    addOperandTemps(addrOf->object);
+                }
+                else if (const auto* call = std::get_if<TACCall>(&ins->expr)) {
+                    for (const auto* arg : call->args) {
+                        addOperandTemps(arg);
+                    }
+                    if (call->dst && !std::holds_alternative<IRExprTemp>(call->dst->expr)) {
+                        addOperandTemps(call->dst);
+                    }
+                }
+                else if (const auto* ret = std::get_if<TACReturn>(&ins->expr)) {
+                    addOperandTemps(ret->value);
+                }
+            }
+        }
+    }
     std::vector<size_t> GetSuccessors(const CFG& cfg, size_t blockId)
     {
         std::vector<size_t> successors;

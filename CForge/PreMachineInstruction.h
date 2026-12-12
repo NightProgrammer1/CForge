@@ -251,6 +251,7 @@ private:
             size_t bytes = expr->type.Size();
             return MachineOperand::VReg(vreg, static_cast<OperandSize>(bytes));
         }
+        
         else if (auto mem = std::get_if<IRExprMem>(&expr->expr))
         {
             assert(expr->type && "ICE: Missing type in IRExprMem");
@@ -304,9 +305,8 @@ private:
                 auto left = ir.LowerTacExpr(bin.left);
                 auto right = ir.LowerTacExpr(bin.right);
 
-				assert(dst.has_value() && "ICE: Failed to lower destination in TACBinop");
-				assert(left.has_value() && "ICE: Failed to lower left in TACBinop");
-				assert(right.has_value() && "ICE: Failed to lower right in TACBinop");
+                assert(left.has_value() && "ICE: Failed to lower left in TACBinop");
+                assert(right.has_value() && "ICE: Failed to lower right in TACBinop");
 
                 // =========================================================================
                 // 1. Relational Operations (==, !=, <, <=, >, >=)
@@ -347,20 +347,20 @@ private:
                         auto rax = MachineOperand::PhysicalReg(Register::Reg::RAX);
                         auto rdx = MachineOperand::PhysicalReg(Register::Reg::RDX);
 
-                        ir.Emit(MachineInstruction{ MachineOpcode::MOV, { rax, *left } });
+                        ir.Emit(MachineInstruction{ MachineOpcode::MOV,{ rax, *left } });
 
                         if (isSigned) {
-                            ir.Emit(MachineInstruction{ MachineOpcode::CQO, {} }); // RAX -> RDX:RAX
+                            ir.Emit(MachineInstruction{ MachineOpcode::CQO,{} }); // RAX -> RDX:RAX
                         }
                         else {
-                            ir.Emit(MachineInstruction{ MachineOpcode::XOR, { rdx, rdx } }); // RDX = 0
+                            ir.Emit(MachineInstruction{ MachineOpcode::XOR,{ rdx, rdx } }); // RDX = 0
                         }
 
                         MachineOpcode divOp = isSigned ? MachineOpcode::IDIV : MachineOpcode::DIV;
-                        ir.Emit(MachineInstruction{ divOp, { *right } });
+                        ir.Emit(MachineInstruction{ divOp,{ *right } });
 
                         MachineOperand resultReg = (*op == BinaryOp::Div) ? rax : rdx;
-                        ir.Emit(MachineInstruction{ MachineOpcode::MOV, { *dst, resultReg } });
+                        ir.Emit(MachineInstruction{ MachineOpcode::MOV,{ *dst, resultReg } });
                     }
                     else {
                         MachineInstruction arithInst;
@@ -373,8 +373,8 @@ private:
                         }
 
                         if (*op == BinaryOp::Sub && is_left_zero) {
-							ir.Emit(MachineInstruction{ MachineOpcode::MOV,{ *dst, *right } });
-                            ir.Emit(MachineInstruction{ MachineOpcode::NEG, { *dst } });
+                            ir.Emit(MachineInstruction{ MachineOpcode::MOV,{ *dst, *right } });
+                            ir.Emit(MachineInstruction{ MachineOpcode::NEG,{ *dst } });
                             return;
                         }
                         arithInst.operands = { *dst, *left, *right };

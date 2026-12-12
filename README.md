@@ -3,7 +3,7 @@
     CForge
   </h1>
 
-[![C++ Compiler CI & Test Suite](https://github.com/NightProgrammer1/C-compiler/actions/workflows/test.yml/badge.svg)](https://github.com/NightProgrammer1/C-compiler/actions/workflows/test.yml)
+![Linux](https://img.shields.io/badge/OS-Linux-yellow?logo=linux&logoColor=black) [![C++](https://img.shields.io/badge/C++-%2300599C.svg?logo=c%2B%2B&logoColor=white)](#) ![GitHub last commit](https://img.shields.io/github/last-commit/NightProgrammer1/CForge) [![C++ Compiler CI & Test Suite](https://github.com/NightProgrammer1/C-compiler/actions/workflows/test.yml/badge.svg)](https://github.com/NightProgrammer1/C-compiler/actions/workflows/test.yml)
 
 </div>
 
@@ -15,9 +15,10 @@
 - [Supported Language Subset](#supported-language-subset)
 - [Roadmap](#roadmap)
 - [Source Code Example](#source-code-example)
+- [AST Representation](#ast-representation)
+- [CFG & IR Representation](#cfg-ir-representation)
 - [Benchmarks](#benchmarks)
 - [Usage & CLI Flags](#usage-cli-flags)
-- [CFG & IR Representation](#cfg-and-ir-representation)
 
 ---
 
@@ -26,7 +27,7 @@
 > **CForge** is an experimental Linux C compiler inspired by GCC. Its multi-stage pipeline includes:
 >
 > - **Front-End:** Tokenization (**Lexer**), Abstract Syntax Tree (**AST**) generation, and Semantic Analysis for type checking and decoration.
-> - **Middle-End & Optimizations:** Constant folding , followed by Intermediate Representation (**IR**) lowering, Control Flow Graph (**CFG**) analysis, and linear-scan register allocation.
+> - **Middle-End & Optimizations:** Constant folding , followed by Intermediate Representation (**IR**) lowering in Static Single Assignment (**SSA**) form, Control Flow Graph (**CFG**) analysis, and linear-scan register allocation.
 > - **Back-End:** Native x86-64 assembly generation, automated NASM compilation, and GNU linking (`ld`).
 
 ---
@@ -35,31 +36,28 @@
 
 ### Supported Language Subset
 
-* **Data Types & Memory Model**
+* ## Data Types & Memory Model
 
-* **Global variables**
+  - **Global Variables:** Support for global declarations and storage.
+  - **Primitives:** Core signed, unsigned, and `const`-qualified integers (`int`, `short`, `char`, `long`, `longlong`).
+  - **Pointers:** Full pointer arithmetic, pointer subtraction, and dereferencing.
+  - **Arrays:** Single- and multi-dimensional arrays, array parameters, and pointers to arrays.
+  - **Type Aliases (`typedef`):** Lexically scoped `typedef` declarations with block/outer shadowing, `const`/`volatile` qualifier merging, and pointer/array declarators.
 
-* **Primitives:** Core signed, unsigned & const integers (`int, short, char, long, longlong`)
+  ## Control Flow & Functions
 
-  * **Pointers:** Full pointer arithmetic, pointer subtraction, and dereferencing
+  - **Branching:** Conditional execution with `if`/`else` blocks and `switch` statements (including `case` and `default` labels and duplicate-checking validation).
+  - **Iteration:** Stateful loops via `while` and `for` constructs.
+  - **Control Flow Modifiers:** Native `break` and `continue` statements.
+  - **Subroutines:** Function definitions, argument passing, and automated inlining.
 
-  * **Arrays:** Single and multi-dimensional arrays, array parameters, and pointers to arrays
+  ## Compiler Optimizations
 
-* **Type aliases (`typedef`):** Lexically scoped `typedef` declarations with block/outer shadowing, `const`/`volatile` qualifier merging, and pointer/array declarators
-
-* **Control Flow & Functions**
-
-  * **Branching:** Conditional execution with if/else blocks and switch statements (with case and default labels and duplicate-checking validation)
-
-  * **Iteration:** Stateful loops via `while` and `for` constructs
-
-  * **Control Flow Modifiers:** Native `break` and `continue` statements
-
-* **Subroutines:** Function definitions, argument passing, and automated inlining
-
-* **Compiler Optimizations**
-
-* **Constant Folding:** Compile-time evaluation of constant expressions to reduce runtime overhead (including `sizeof` constants)
+  - **Constant Folding & Propagation:** Compile-time evaluation of constant expressions (including `sizeof` constants) and propagation of known constants through block temporaries.
+  - **Local Value Numbering (LVN):** Per-basic-block value numbering with canonical leader tracking, commutative expression normalization, and elimination of redundant computations and moves.
+  - **Algebraic Identities & Zero Folding:** Simplification of identity and zero-producing operations (such as `x - x` and constant zero/identity operands).
+  - **Local Store-to-Load Forwarding:** Forwarding constants and leader temporaries from known address value numbers to subsequent loads within a basic block, while invalidating memory forwarding across function calls.
+  - **Dead-Store Analysis & Elimination:** Identifying and removing overwritten or unobservable memory stores while preserving stores that remain live, escape, or are read across basic blocks.
 
 ---
 
@@ -70,7 +68,7 @@
 | ✅ **Done**     | Additional C Keywords              | Support for `switch`, `typedef`, and `sizeof`                   |
 | ✅ **Done**     | Ternary Operator                   | Conditional `?:` expression parsing and lowering                |
 | ✅ **Done**     | Type System Polish                 | Implicit type conversions (e.g., function integer return types) |
-| 🧪 **Planned** | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup             |
+| ✅ **Planned**  | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup             |
 | 🧩 **Planned** | User-Defined Aggregates            | Implementing `struct` definitions, layout, and member access    |
 
 ---
@@ -109,7 +107,7 @@ int main() {
 
 ### CFG & IR Representation
 
-![cfg.svg](Images/cfg.svg)
+![cfg.svg](Images/with_ir_optimization_cfg.svg)
 
 ### Benchmarks
 

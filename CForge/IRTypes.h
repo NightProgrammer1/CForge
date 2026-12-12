@@ -119,6 +119,9 @@ constexpr std::string BinaryOpToString(std::variant<BinaryOp, RelationalOp> op) 
 		}
 	}
 
+
+	return "Unknown Op";
+
 }
 constexpr RelationalOp TokenToRelationalOp(const TokenType& op) {
 	switch (op) {
@@ -145,6 +148,7 @@ constexpr std::string RelationalOpToString(RelationalOp op) {
 	default:
 		break;
 	}
+	return "Unknown RelationalOp";
 }
 constexpr LogicalOp TokenToLogicalOp(const TokenType& op) {
 	switch (op) {
