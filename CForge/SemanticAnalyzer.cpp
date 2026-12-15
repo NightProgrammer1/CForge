@@ -1,5 +1,6 @@
 #include "SemanticAnalyzer.h"
-
+#include "include/fmt/format.h"
+#include <algorithm>
 
 QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 {
@@ -17,11 +18,11 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			auto funcSymbol = analyzer->symbols.LookupFunction(call.name);
 
 			if (!funcSymbol || !funcSymbol->hasBody) {
-				analyzer->ReportError("Semantic Error: Call to undeclared function '" + call.name + "'\n");
+				analyzer->ReportError("Semantic Error: Call to undeclared function '" + call.name );
 			}
 
 			if (call.args.size() != funcSymbol->paramTypes.size()) {
-				analyzer->ReportError("Semantic Error: Incorrect argument count for function '" + call.name + "'\n");
+				analyzer->ReportError("Semantic Error: Incorrect argument count for function '" + call.name );
 			}
 			for (size_t i = 0; i < call.args.size(); ++i) {
 				auto argType = analyzer->AnalyzeExpression(call.args[i]);
@@ -33,7 +34,7 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 				}
 				if (!TypeInfo::SameType(argType, expectedType)) {
 					analyzer->ReportError("Type Error: Argument " + std::to_string(i + 1) + ": " + TypeInfo::TypeToString(argType) + " in call to '"
-						+ call.name + "' has mismatched type.\n");
+						+ call.name + "' has mismatched type.");
 				}
 			}
 
@@ -60,7 +61,7 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			if (!TypeInfo::SameType(exprType, targetType) || (TypeInfo::GetPointerDepth(targetType) != (TypeInfo::GetPointerDepth(exprType)))) {
 				analyzer->ReportError("Type Error: Cannot convert expression of type "
 					+ TypeInfo::TypeToString(exprType)
-					+ " to " + TypeInfo::TypeToString(targetType) + "\n");
+					+ " to " + TypeInfo::TypeToString(targetType) );
 			}
 
 			return assign.target->type;
@@ -72,7 +73,9 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			if (!symbol)
 			{
 				analyzer->ReportError("Semantic Error: Identifier '" + expr.name + "' not found");
+				return QualifiedType{};
 			}
+
 			expr.symbol = symbol;
 			expr.type = symbol->type;
 			expr.id = symbol->id;
@@ -90,19 +93,19 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			auto rightType = analyzer->AnalyzeExpression(expr.right);
 
 			if (!leftType || !rightType) {
-				analyzer->ReportError("Type Error: Invalid operand types in comparison.\n");
+				analyzer->ReportError("Type Error: Invalid operand types in comparison.");
 			}
 
 			if (expr.op == TokenType::_and || expr.op == TokenType::_or) {
 				if (!TypeInfo::IsScalar(leftType) || !TypeInfo::IsScalar(rightType)) {
-					analyzer->ReportError("Type Error: Logical operators (&&, ||) require scalar operands.\n");
+					analyzer->ReportError("Type Error: Logical operators (&&, ||) require scalar operands.");
 				}
 			}
 			else {
 				// Relational / Equality comparison (<, <=, >, >=, ==, !=)
 				if (leftType != rightType) {
 					if (!TypeInfo::CanCompare(leftType, rightType)) {
-						analyzer->ReportError("Type Error: Comparison operands must have matching types.\n");
+						analyzer->ReportError("Type Error: Comparison operands must have matching types.");
 					}
 				}
 			}
@@ -130,6 +133,8 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			}
 
 			analyzer->ReportError("Invalid binary type combination in binary expression: " + TypeInfo::TypeToString(leftType) + " - " + TypeInfo::TypeToString(rightType));
+
+			return QualifiedType{};
 
 		}
 		QualifiedType operator()(NodeExprUnary& unary) const
@@ -161,11 +166,11 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			else if (unary.op == TokenType::star)
 			{
 				if (!TypeInfo::IsPointer(child_type) && !TypeInfo::IsArray(child_type)) {
-					analyzer->ReportError("Semantic Error: Cannot dereference non-pointer/non-array type!\n");
+					analyzer->ReportError("Semantic Error: Cannot dereference non-pointer/non-array type!");
 				}
 
 				if (!child_type.base_type->element) {
-					analyzer->ReportError("Internal Error: Pointer or Array missing element type!\n");
+					analyzer->ReportError("Internal Error: Pointer or Array missing element type!");
 				}
 
 				// Dereferencing yields the pointed-to/element type
@@ -182,11 +187,11 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			{
 				if (!TypeInfo::IsArithmetic(child_type) && !TypeInfo::IsPointer(child_type))
 				{
-					analyzer->ReportError("Error: Post-increment/decrement requires a numeric or pointer operand!\n");
+					analyzer->ReportError("Error: Post-increment/decrement requires a numeric or pointer operand!");
 				}
 				if (!analyzer->IsLValue(*unary.expr))
 				{
-					analyzer->ReportError("Error: Expression is not assignable (must be an lvalue)!\n");
+					analyzer->ReportError("Error: Expression is not assignable (must be an lvalue)!");
 				}
 			}
 			
@@ -198,7 +203,7 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			auto condExpr = analyzer->AnalyzeExpression(ternary.condition);
 
 			if (!analyzer->EvaluatesToBool(condExpr)) {
-				analyzer->ReportError("Type Error: Ternary condition must be boolean.\n");
+				analyzer->ReportError("Type Error: Ternary condition must be boolean.");
 			}
 
 			auto leftCond = analyzer->AnalyzeExpression(ternary.left);
@@ -250,7 +255,7 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 				auto indexType = analyzer->AnalyzeExpression(indexExpr);
 				assert(indexType.base_type && "Index expression has no type");
 				if (indexType.base_type->kind != Type::Kind::Int) {
-					analyzer->ReportError("Type Error: Array indices must evaluate to integer type.\n");
+					analyzer->ReportError("Type Error: Array indices must evaluate to integer type.");
 				}
 
 				// Handle Array Decay if currentType is an array lvalue
@@ -262,7 +267,7 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 					currentType = currentType.base_type->element;
 				}
 				else {
-					analyzer->ReportError("Type Error: Subscripted object is not an array or pointer.\n");
+					analyzer->ReportError("Type Error: Subscripted object is not an array or pointer.");
 				}
 			}
 
@@ -287,7 +292,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 		{
 			auto exitType = analyzer->AnalyzeExpression(stat.expr);
 			if (*exitType.base_type != Type{ Type::Kind::Int }) {
-				analyzer->ReportError("Type Error: Exit code must be an integer.\n");
+				analyzer->ReportError("Type Error: Exit code must be an integer.");
 			}
 		}
 		void operator()(NodeStatementVar& stat)
@@ -308,7 +313,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 
 					analyzer->ReportError("Type Error: Cannot assign expression of type "
 						+ TypeInfo::TypeToString(exprType)
-						+ " to variable '" + stat.name + "'\n");
+						+ " to variable '" + stat.name + "'");
 				}
 			}
 			stat.id = ValueID::Create();
@@ -316,7 +321,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 			stat.symbol = symbol;
 			if (!analyzer->symbols.DeclareVariable(symbol)) {
 				analyzer->ReportError("Semantic Error: Variable '" + stat.name
-					+ "' already declared in this scope.\n");
+					+ "' already declared in this scope.");
 			}
 
 
@@ -329,7 +334,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 		{
 			auto condType = analyzer->AnalyzeExpression(_if.condition);
 			if (!analyzer->EvaluatesToBool(condType)) {
-				analyzer->ReportError("Type Error: IF condition must be boolean.\n");
+				analyzer->ReportError("Type Error: IF condition must be boolean.");
 			}
 
 			analyzer->AnalyzeStatement(*_if.thenBody);
@@ -343,7 +348,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 			analyzer->inLoop++;
 			auto exprType = analyzer->AnalyzeExpression(_while.condition);
 			if (!analyzer->EvaluatesToBool(exprType)) {
-				analyzer->ReportError("Type Error: IF condition must be boolean.\n");
+				analyzer->ReportError("Type Error: IF condition must be boolean.");
 			}
 			analyzer->AnalyzeStatement(*_while.body);
 			if (_while.update) {
@@ -374,7 +379,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 		void operator()(NodeStatementReturn& _ret)
 		{
 			if (!analyzer->currentFunctionReturnType) {
-				analyzer->ReportError("Semantic Error: Return statement outside of function.\n");
+				analyzer->ReportError("Semantic Error: Return statement outside of function.");
 			}
 
 			analyzer->currentFunctionHasReturn = true;
@@ -385,17 +390,20 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 			if (_ret.expr) {
 				auto actualType = analyzer->AnalyzeExpression(_ret.expr);
 
-				assert(actualType.base_type && "Return expression has no type");
+				if (!actualType.base_type) {
+					analyzer->ReportError("Return expression has no type");
+					return;
+				}
 
 
 				if (*expectedType.base_type == Type{} && *actualType.base_type != Type{}) {
-					analyzer->ReportError("Type Error: Cannot return a value from a void function.\n");
+					analyzer->ReportError("Type Error: Cannot return a value from a void function.");
 				}
 				
 				
 				if (!analyzer->IsAssignable(actualType, *_ret.expr)) {
 					analyzer->ReportError("Type Error: Function return type mismatch in '"
-						+ analyzer->currentFunctionName.value_or("function") + "' : \n"
+						+ analyzer->currentFunctionName.value_or("function") + "' : "
 						+ "Expected: " + TypeInfo::TypeToString(expectedType) + " "
 						+ "Got: " + TypeInfo::TypeToString(actualType));
 				}
@@ -403,7 +411,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 			}
 			else {
 				if (*expectedType.base_type != Type{}) {
-					analyzer->ReportError("Type Error: Non-void function must return a value.\n");
+					analyzer->ReportError("Type Error: Non-void function must return a value.");
 				}
 			}
 		}
@@ -416,14 +424,14 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 			if (varType.mod.is_const)
 			{
 				analyzer->ReportError(std::string("Type Error: Cannot assign")
-					+ " to " + TypeInfo::TypeToString(varType) + "\n");
+					+ " to " + TypeInfo::TypeToString(varType) + "");
 			}
 			auto exprType = analyzer->AnalyzeExpression(assign.expr);
 			if ((!TypeInfo::IsArithmetic(varType) && !TypeInfo::IsArithmetic(varType)) && (!TypeInfo::SameType(exprType, varType, false) 
 				|| (TypeInfo::GetPointerDepth(varType) != (TypeInfo::GetPointerDepth(exprType))))) {
 				analyzer->ReportError("Type Error: Cannot convert expression of type "
 					+ TypeInfo::TypeToString(exprType)
-					+ " to " + TypeInfo::TypeToString(varType) + "\n");
+					+ " to " + TypeInfo::TypeToString(varType) + "");
 			}
 
 
@@ -442,7 +450,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 				}
 
 				if (!analyzer->EvaluatesToBool(condType)) {
-					analyzer->ReportError("Type Error: IF condition must be boolean.\n");
+					analyzer->ReportError("Type Error: IF condition must be boolean.");
 				}
 			}
 			for (auto _case : _switch.cases) {
@@ -481,7 +489,7 @@ QualifiedType SemanticAnalyzer::FlattenInitList(NodeExpr& expr, std::vector<cons
 		if (!TypeInfo::SameType(exprType, TypeInfo::GetBaseType(arrType), false)) {
 			ReportError("Type Error: Cannot assign expression of type "
 				+ TypeInfo::TypeToString(exprType)
-				+ " to: " + TypeInfo::TypeToString(arrType) + "\n");
+				+ " to: " + TypeInfo::TypeToString(arrType) );
 		}
 		out_scalars.push_back(&expr);
 	}
@@ -498,7 +506,7 @@ QualifiedType SemanticAnalyzer::EvaluateArrayVariable(NodeStatementVar& arr)
 		if (dimSizes[i] == 0)
 		{
 			ReportError("Error: Declaration of array '" + arr.name
-				+ "' must have bounds for all dimensions except the first\n");
+				+ "' must have bounds for all dimensions except the first");
 		}
 	}
 
@@ -517,7 +525,7 @@ QualifiedType SemanticAnalyzer::EvaluateArrayVariable(NodeStatementVar& arr)
 
 			if (inferredFirstDim == 0)
 			{
-				ReportError("Error: Array initializer for '" + arr.name + "' cannot be empty\n");
+				ReportError("Error: Array initializer for '" + arr.name + "' cannot be empty");
 			}
 
 			dimSizes[0] = inferredFirstDim;
@@ -526,7 +534,7 @@ QualifiedType SemanticAnalyzer::EvaluateArrayVariable(NodeStatementVar& arr)
 	}
 	else if (!dimSizes.empty() && dimSizes[0] == 0)
 	{
-		ReportError("Error: Definition of array '" + arr.name + "' with missing explicit bound requires an initializer\n");
+		ReportError("Error: Definition of array '" + arr.name + "' with missing explicit bound requires an initializer");
 	}
 
 
@@ -561,7 +569,7 @@ void SemanticAnalyzer::ValidateArrayInitializer(const NodeStatementVar& arr) {
 
 
 	if (flat_scalars.size() > total_capacity) {
-		ReportError("Excess elements in array initializer: capacity is " + std::to_string(total_capacity) + ", but got " + std::to_string(flat_scalars.size()) + "\n");
+		ReportError("Excess elements in array initializer: capacity is " + std::to_string(total_capacity) + ", but got " + std::to_string(flat_scalars.size()));
 	}
 
 	ValidateInitList(*list, resolved_dims, 0);
@@ -577,7 +585,7 @@ void SemanticAnalyzer::ValidateInitList(NodeExpr& expr, const std::vector<int>& 
 			return;
 		}
 		if (depth >= resolved_dims.size()) {
-			ReportError("Too many levels of braces in initializer list\n");
+			ReportError("Too many levels of braces in initializer list");
 		}
 
 		size_t max_allowed_elements = resolved_dims[depth];
@@ -585,7 +593,7 @@ void SemanticAnalyzer::ValidateInitList(NodeExpr& expr, const std::vector<int>& 
 		if (initList->values.size() > max_allowed_elements) {
 			ReportError("Too many initializers for dimension " + std::to_string(depth) +
 				": expected at most " + std::to_string(max_allowed_elements) +
-				", got " + std::to_string(initList->values.size()) + "\n");
+				", got " + std::to_string(initList->values.size()) );
 		}
 		else if (initList->values.size() < max_allowed_elements)
 		{
@@ -632,7 +640,7 @@ void SemanticAnalyzer::AnalyzeFunction(NodeFunction& func)
 
 	if (func.retType.base_type->kind != Type::Kind::Void && !currentFunctionHasReturn) {
 		ReportError("Semantic Error: Function '" + func.name
-			+ "' has non-void return type but is missing a return statement.\n");
+			+ "' has non-void return type but is missing a return statement");
 	}
 	size_t total_bytes = symbols.stackOffset;
 	if (total_bytes % 16 != 0) {
@@ -689,7 +697,7 @@ void SemanticAnalyzer::ParseGlobalVar(NodeStatementVar* varDecl)
 		if (!IsAssignable(declaredType, *varDecl->initializer)) {
 			ReportError("Type Error: Cannot assign expression of type "
 				+ TypeInfo::TypeToString(exprType)
-				+ " to variable '" + varDecl->name + "' of type " + TypeInfo::TypeToString(declaredType) + "\n");
+				+ " to variable '" + varDecl->name + "' of type " + TypeInfo::TypeToString(declaredType));
 		}
 	}
 	varDecl->id = ValueID::Create();
@@ -742,8 +750,9 @@ void SemanticAnalyzer::ParseFunction(NodeFunction* func)
 }
 
 void SemanticAnalyzer::ReportError(const std::string& error) {
-	std::cerr << error << "\n";
-	exit(EXIT_FAILURE);
+	fmt::println("{}", error);
+	
+	_hadSemanticError = true;
 }
 
 bool SemanticAnalyzer::EvaluatesToBool(const QualifiedType& type)

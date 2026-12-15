@@ -52,8 +52,8 @@ private:
 			
 			IRExpr* operator()(const NodeExprIdent& ident)
 			{
-				auto type = ident.symbol->type;
-
+				auto type = ident.type;
+				
 				if (ident.symbol->isGlobal)
 				{
 					auto object = irLowering->_allocator.new_object<IRExpr>(
@@ -77,7 +77,7 @@ private:
 
 				
 				Register::StackObject object;
-				object.id = ident.symbol->id;
+				object.id = ident.id;
 				object.size = TypeInfo::GetTypeSize(type);
 				object.alignment = TypeInfo::GetTypeAlignment(type);
 				object.offset = ident.symbol->stackOffset;

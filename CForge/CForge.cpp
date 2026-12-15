@@ -160,14 +160,18 @@ int main(int argc, char* argv[])
 		auto exitNode = parser.ParseProgram();
 		if (!exitNode.has_value()) {
 			std::cerr << "Error: Parsing failed.\n";
-			exit(EXIT_FAILURE);
 		}
 
 		// --- SEMANTIC ANALYSIS ---
 		{
 			ScopedTimer t("Semantic Analysis", enable_profiling);
 			SemanticAnalyzer analyzer(exitNode.value(), genericAlloc);
-			analyzer.Analyze();
+
+			
+			if (!analyzer.Analyze()) {
+				std::cerr << "Error: Semantic analysis failed.\n";
+				exit(EXIT_FAILURE);
+			}
 		}
 
 		// --- CHECK FOR --print-ast ---

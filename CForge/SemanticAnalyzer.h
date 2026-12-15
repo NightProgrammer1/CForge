@@ -1,18 +1,21 @@
 #pragma once
 #include "types.h"
 #include "SymbolTable.h"
-#include <algorithm>
 #include "ASTTypes.h"
 #include <memory_resource>
 class SemanticAnalyzer
 {
 public:
 	SemanticAnalyzer(NodeProg& program, std::pmr::polymorphic_allocator<char>& allocator) : ast(program), _allocator(allocator) {}
-	void Analyze()
+	// Returns true if succefully parsed without semantic errors
+	bool Analyze()
 	{
+
 		symbols.EnterScope(); // Global scope
 		AnalyzeProg(ast);
 		symbols.ExitScope();
+
+		return !_hadSemanticError;
 	}
 private:
 
@@ -57,4 +60,5 @@ private:
 	size_t inSwitch = 0;
 	std::pmr::polymorphic_allocator<char>& _allocator;
 	bool currentFunctionHasReturn = false;
+	bool _hadSemanticError = false;
 };

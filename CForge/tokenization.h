@@ -12,7 +12,7 @@ public:
     static std::vector<Token> tokenize(const std::string& content)
     {
         std::vector<Token> tokens;
-        int lineCount = 1;
+        int lineCount = 0;
         size_t _currentIndex = 0;
         auto PeekChar = [&content, &_currentIndex](int i = 0) -> std::optional<char> {
             if (_currentIndex + i >= content.length())

@@ -1,6 +1,5 @@
 #pragma once
 #include <memory_resource>
-#include "include/fmt/core.h"
 #include "ASTTypes.h"
 #include <unordered_map>
 class Parser
@@ -70,11 +69,12 @@ private:
     //If matches, consume
     std::optional<Token> TryConsume(TokenType type);
     std::optional<Token> PeekToken(int i = 0) const;
-    std::optional<Token> Consume(TokenType type);
+    std::optional<Token> Expect(TokenType type);
     Token GetToken();
     void EnterScope() {
         typedefScopes.emplace_back();
     }
+    void ReportError(const std::string& error);
     void ExitScope() {
         if (typedefScopes.size() > 1) {
             typedefScopes.pop_back();
@@ -135,6 +135,6 @@ private:
 	std::vector<Token> _tokens;
     std::pmr::polymorphic_allocator<char>* _allocator;
     size_t _currentIndex = 0;
-
+    bool _hadSyntaxError = false;
 
 };

@@ -16,9 +16,9 @@
 - [Roadmap](#roadmap)
 - [Source Code Example](#source-code-example)
 - [AST Representation](#ast-representation)
-- [CFG & IR Representation](#cfg-ir-representation)
+- [CFG & IR Representation](#cfg-and-ir-representation)
 - [Benchmarks](#benchmarks)
-- [Usage & CLI Flags](#usage-cli-flags)
+- [Usage & CLI Flags](#usage-and-cli-flags)
 
 ---
 
@@ -68,7 +68,7 @@
 | ✅ **Done**     | Additional C Keywords              | Support for `switch`, `typedef`, and `sizeof`                   |
 | ✅ **Done**     | Ternary Operator                   | Conditional `?:` expression parsing and lowering                |
 | ✅ **Done**     | Type System Polish                 | Implicit type conversions (e.g., function integer return types) |
-| ✅ **Planned**  | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup             |
+| ✅ **Done**  | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup             |
 | 🧩 **Planned** | User-Defined Aggregates            | Implementing `struct` definitions, layout, and member access    |
 
 ---
@@ -105,7 +105,7 @@ int main() {
 
 ---
 
-### CFG & IR Representation
+### CFG and IR Representation
 
 ![cfg.svg](Images/with_ir_optimization_cfg.svg)
 
@@ -121,7 +121,7 @@ int main() {
 
 ---
 
-### Usage & CLI Flags
+### Usage and CLI Flags
 
 Compile source files directly from the command line using the `cf` binary:
 

@@ -1,22 +1,40 @@
-int add(int a, int b) {
-    return a + b;
+// A. Missing semicolon before a statement inside a block
+int test_missing_semi_before_stmt(int a) {
+    int b = 1
+        int c = 2;
+    return b + c;
 }
 
-int main() {
-    // Stack-allocated array & indexing
-    int arr[2];
-    arr[0] = 10;
-    arr[1] = 20;
-
-    // Function call & basic arithmetic
-    int res = add(arr[0], arr[1]);
-
-  
-    // Conditional branching (if statement)
-    if (res > 25) {
-        res = res + 5;
+// B. Missing semicolon right before a closing brace '}'
+int test_missing_semi_before_brace(int a) {
+    if (a > 0) {
+        int b = 5
     }
+    return a;
+}
 
-    // Expected Exit Code: (10 + 20) + 5 = 35
-    return res;
+// C. Unexpected semicolon inside an expression
+int test_unexpected_semi(void) {
+    int x = ;
+    int y = 9;
+    return y;
+}
+
+// D. Malformed condition in braceless if, followed by valid statement
+int test_bad_if_cond(int x) {
+    if (x + )
+        x = 1;
+    return x;
+}
+
+// E. Multiple syntax errors in one file (verifies multi-error reporting)
+int bad_fn_one(void) {
+    int a = 1
+        return a;
+}
+
+int bad_fn_two(int z) {
+    if (z > )
+        z = 2;
+    return z;
 }
