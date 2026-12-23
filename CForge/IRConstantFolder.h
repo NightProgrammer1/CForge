@@ -28,7 +28,7 @@ struct ExprKeyHash {
 struct ConstVNKey {
 	size_t index;
 	uint64_t bits;
-	Memory::OperandSize size;
+	size_t size;
 
 	bool operator==(const ConstVNKey& other) const noexcept {
 		return index == other.index && bits == other.bits && size == other.size;
@@ -66,7 +66,7 @@ private:
     //                                                                                                              //
     //--------------------------------------------------------------------------------------------------------------//
 	void AnalyzeInstruction(Instruction* ins);
-	ConstVNKey MakeConstVNKey(const IRExprConst& c);
+	ConstVNKey MakeConstVNKey(const IRExprConst& c, size_t size);
 
 	//Handle Algebraic Identities and Constant Folding for Binary Operations
 	void AnalyzeBinaryOp(Instruction* ins, TACBinop& bin);

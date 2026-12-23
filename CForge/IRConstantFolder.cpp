@@ -135,13 +135,51 @@ void IRConstantFolder::FoldInstruction(Instruction* ins) {
 			ret->value = foldedValue;
 		}
 	}
-	
+	else if (auto jump = std::get_if<TACRelationalCJump>(&ins->expr))
+	{
+		if (!jump->left || !jump->right) return;
+		if (auto foldedLeft = FoldExpr(jump->left))
+			jump->left = foldedLeft;
+		if (auto foldedRight = FoldExpr(jump->right))
+			jump->right = foldedRight;
+
+		const auto* leftConst = std::get_if<IRExprConst>(&jump->left->expr);
+		const auto* rightConst = std::get_if<IRExprConst>(&jump->right->expr);
+		if (!leftConst || !rightConst) return;
+
+		auto taken = std::visit([op = jump->op](const auto& l, const auto& r) -> std::optional<bool> {
+			using L = std::decay_t<decltype(l)>;
+			using R = std::decay_t<decltype(r)>;
+
+			// Adjust to your ConstValue::Scalar variant alternatives (int/long/double/etc.)
+			if constexpr (std::is_arithmetic_v<L> && std::is_arithmetic_v<R>) {
+				switch (op) {
+				case RelationalOp::Equal:        return l == r;
+				case RelationalOp::NotEqual:     return l != r;
+				case RelationalOp::Less:         return l < r;
+				case RelationalOp::LessEqual:    return l <= r;
+				case RelationalOp::Greater:      return l > r;
+				case RelationalOp::GreaterEqual: return l >= r;
+				}
+			}
+			return std::nullopt;
+			}, leftConst->data, rightConst->data);
+
+		if (!taken.has_value()) return;
+
+		if (*taken) {
+			ins->expr = TACJump{ jump->labelFalse };
+		}
+		else {
+			deadInstructions.insert(ins);
+		}
+	}
 }
 
 
 size_t IRConstantFolder::GetOrCreateVN(IRExpr* expr) {
 	if (auto value = std::get_if<IRExprConst>(&expr->expr)) {
-		ConstVNKey key = MakeConstVNKey(*value);
+		ConstVNKey key = MakeConstVNKey(*value, expr->type.Size());
 		if (auto it = constToVN.find(key); it != constToVN.end()) {
 			return it->second;
 		}
@@ -518,14 +556,18 @@ void IRConstantFolder::AnalyzeInstruction(Instruction* ins) {
 			}
 		}
 	}
-	
+	else if (auto jump = std::get_if<TACRelationalCJump>(&ins->expr))
+	{
+		if (!jump->left || !jump->right) return;
+		int a = 5;
+	}
 
 }
 
-ConstVNKey IRConstantFolder::MakeConstVNKey(const IRExprConst& c) {
+ConstVNKey IRConstantFolder::MakeConstVNKey(const IRExprConst& c, size_t size) {
 	ConstVNKey key{};
 	key.index = c.data.index();
-	key.size = c.GetSize();
+	key.size = size;
 
 	std::visit([&](const auto& val) {
 		using T = std::decay_t<decltype(val)>;

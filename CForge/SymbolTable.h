@@ -32,10 +32,12 @@ public:
     void EnterScope() {
 
         scopes.emplace_back();
+        structScopes.emplace_back();
     }
 
     void ExitScope() {
-        scopes.pop_back();
+        if (!scopes.empty()) scopes.pop_back();
+        if (!structScopes.empty()) structScopes.pop_back();
     }
 
     void SetFunctionHasReturn(const std::string& name, bool value) {
@@ -43,8 +45,14 @@ public:
             functions[name].hasReturn = value;
         }
     }
-
-   
+	
+	
+	
+	//--------------------------------------------------------------------------------------------------------------//
+    //                                                                                                              //
+	//                                                Variables			                                            //
+	//                                                                                                              //
+	//--------------------------------------------------------------------------------------------------------------//
     bool DeclareParameter(const std::string& name, const QualifiedType& type_info, const size_t& id)
     {
         if (scopes.empty()) return false;
@@ -81,7 +89,7 @@ public:
     }
     bool DeclareVariable(std::shared_ptr<Symbol>& symbol) {
 
-        if (!symbol) { return false; }
+        if (!symbol || !symbol->type.base_type) { return false; }
         if (scopes.empty()) return false;
 
         // Prevent redeclaration in the CURRENT scope
@@ -94,7 +102,8 @@ public:
 			scopes.back()[symbol->name] = symbol;
             return true;
         }
-        stackOffset += AlignUp(symbol->type.Size(), TypeInfo::GetTypeAlignment(symbol->type));
+        stackOffset += symbol->stackOffset;
+
         symbol->stackOffset = stackOffset;
         scopes.back()[symbol->name] = symbol;
         return true;
@@ -111,11 +120,63 @@ public:
         }
     }
 
-    size_t GetCurrentStackSize()
+    //--------------------------------------------------------------------------------------------------------------//
+    //                                                                                                              //
+    //                                                Structs			                                            //
+    //                                                                                                              //
+    //--------------------------------------------------------------------------------------------------------------//
+
+    enum class StructDeclStatus : std::uint8_t {
+        Ok,
+        DuplicateDefinition,
+        NoActiveScope
+    };
+
+    StructDeclStatus DeclareStruct(NodeStruct* structNode) {
+        if (!structNode || structScopes.empty()) {
+            return StructDeclStatus::NoActiveScope;
+        }
+
+        auto& current = structScopes.back();
+        auto it = current.find(structNode->name);
+
+        if (it != current.end()) {
+            NodeStruct* existing = it->second;
+            // Two forward declarations in the same scope are fine.
+            if (!existing->isComplete && !structNode->isComplete) {
+                return StructDeclStatus::Ok;
+            }
+            // Forward decl followed by definition in same scope: promote/update.
+            if (!existing->isComplete && structNode->isComplete) {
+                current[structNode->name] = structNode;
+                return StructDeclStatus::Ok;
+            }
+            // Definition after a definition in the same scope is an error.
+            if (existing->isComplete && structNode->isComplete) {
+                return StructDeclStatus::DuplicateDefinition;
+            }
+            // Already complete; a later forward decl in same scope doesn't erase it.
+            return StructDeclStatus::Ok;
+        }
+
+        current[structNode->name] = structNode;
+        return StructDeclStatus::Ok;
+    }
+
+    NodeStruct* LookupStruct(const std::string& name) const {
+        for (auto it = structScopes.rbegin(); it != structScopes.rend(); ++it) {
+            auto found = it->find(name);
+            if (found != it->end()) {
+                return found->second;
+            }
+        }
+        return nullptr;
+    }
+    size_t GetCurrentStackSize() const
     {
 		return stackOffset;
     }
-    bool DeclareFunction(const std::string& name, QualifiedType returnType, std::vector<QualifiedType> paramTypes, bool hasBody) {
+    bool DeclareFunction(const std::string& name, QualifiedType& returnType, const std::vector<QualifiedType>& paramTypes, bool hasBody) {
         if (functions.contains(name)) {
             auto& existing = functions.at(name);
             if (existing.paramTypes != paramTypes || existing.returnType != returnType) {
@@ -162,8 +223,13 @@ private:
         if (alignment == 0) return value;
         return (value + alignment - 1) & ~(alignment - 1);
     }
+
+    struct StructScopeEntry {
+        NodeStruct* node = nullptr; // Points into AST / NodeProg registry
+    };
+
     std::unordered_map<std::string, FunctionSymbol> functions;
     std::vector<std::unordered_map<std::string, std::shared_ptr<Symbol>>> scopes;
-    FunctionSymbol* currentFunctionSymbol = nullptr;
-    size_t _currentId = 0;
+
+    std::vector<std::unordered_map<std::string, NodeStruct*>> structScopes;
 };

@@ -3,6 +3,8 @@
 #include "SymbolTable.h"
 #include "ASTTypes.h"
 #include <memory_resource>
+
+
 class SemanticAnalyzer
 {
 public:
@@ -27,8 +29,13 @@ private:
 
 
 	QualifiedType FlattenInitList(NodeExpr& expr, std::vector<const NodeExpr*>& out_scalars, QualifiedType arrType);
+    QualifiedType AnalyzeInitList(
+        const NodeExprInitList& list,
+        const QualifiedType& targetType);
 
+	void AnalyzeInitValue(NodeExpr& expr, const QualifiedType& expectedType);
 	QualifiedType EvaluateArrayVariable(NodeStatementVar& arr);
+	void AnalyzeStructVariable(const NodeStatementVar& _struct);
 	void ValidateArrayInitializer( const NodeStatementVar& arr );
 	void ValidateInitList(
 		NodeExpr& expr,
@@ -43,13 +50,14 @@ private:
 	
 	void ParseGlobalVar(NodeStatementVar* varDecl);
 	void ParseFunction(NodeFunction* func);
+	void LayoutStruct(NodeStruct* structNode);
 	void ReportError(const std::string& error);
 
 
 	bool EvaluatesToBool(const QualifiedType& type);
 	bool IsLValue(const NodeExpr& expr);
-	bool IsAssignable(const QualifiedType& dest, const NodeExpr& src);
-
+	bool IsAssignable(const QualifiedType& dest, NodeExpr& src);
+	bool IsAssignable(const QualifiedType& destType, const QualifiedType& srcType);
 
 
 	SymbolTable symbols;

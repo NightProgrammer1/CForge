@@ -24,7 +24,7 @@
 
 ### About
 
-> **CForge** is an experimental Linux C compiler inspired by GCC. Its multi-stage pipeline includes:
+> **CForge** is an experimental Linux C compiler inspired by GCC and **Engineering a Compiler** by Keith D. Cooper and Linda Torczon. Its multi-stage pipeline includes:
 >
 > - **Front-End:** Tokenization (**Lexer**), Abstract Syntax Tree (**AST**) generation, and Semantic Analysis for type checking and decoration.
 > - **Middle-End & Optimizations:** Constant folding , followed by Intermediate Representation (**IR**) lowering in Static Single Assignment (**SSA**) form, Control Flow Graph (**CFG**) analysis, and linear-scan register allocation.
@@ -43,6 +43,7 @@
   - **Pointers:** Full pointer arithmetic, pointer subtraction, and dereferencing.
   - **Arrays:** Single- and multi-dimensional arrays, array parameters, and pointers to arrays.
   - **Type Aliases (`typedef`):** Lexically scoped `typedef` declarations with block/outer shadowing, `const`/`volatile` qualifier merging, and pointer/array declarators.
+  - **Structs (`Definitions, Trailing Declarations & Member Access`):** Support for named `struct` definitions, forward declarations, nested struct types, typedef struct, trailing declarators after a definition (e.g., `struct Point { int x; int y; } p1, *p2;`), and `.` / `->` member access (with whole-struct assignment/copying not yet supported).
 
   ## Control Flow & Functions
 
@@ -63,13 +64,15 @@
 
 ### Roadmap
 
-| Status         | Feature / Milestone                | Details                                                         |
-|:-------------- |:---------------------------------- |:--------------------------------------------------------------- |
-| ✅ **Done**     | Additional C Keywords              | Support for `switch`, `typedef`, and `sizeof`                   |
-| ✅ **Done**     | Ternary Operator                   | Conditional `?:` expression parsing and lowering                |
-| ✅ **Done**     | Type System Polish                 | Implicit type conversions (e.g., function integer return types) |
-| ✅ **Done**  | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup             |
-| 🧩 **Planned** | User-Defined Aggregates            | Implementing `struct` definitions, layout, and member access    |
+| Status         | Feature / Milestone                | Details                                                             |
+|:-------------- |:---------------------------------- |:------------------------------------------------------------------- |
+| ✅ **Done**     | Additional C Keywords              | Support for `switch`, `typedef`, and `sizeof`                       |
+| ✅ **Done**     | Ternary Operator                   | Conditional `?:` expression parsing and lowering                    |
+| ✅ **Done**     | Type System Polish                 | Implicit type conversions (e.g., function integer return types)     |
+| ✅ **Done**     | Practical Optimization & IR Polish | Dead code elimination and unreachable block cleanup                 |
+| ✅ **Done** | User-Defined Aggregates            | Implementing `struct` definitions, layout, and member access        |
+| 🧩 **Planned** | Address-mode folding               | Implementing address-mode folding to improve IR and Code generation |
+| 🧩 **Planned** | Struct Copying               | Implementing struct copying  |
 
 ---
 

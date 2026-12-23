@@ -10,6 +10,7 @@
 #include <cassert>
 #include <stdint.h>
 
+
 struct NodeExpr;
 struct Symbol;
 
@@ -22,7 +23,7 @@ struct Declarator;
 //--------------------------------------------------------------------------------------------------------------//
 
 struct Type;
-
+struct NodeStruct;
 struct Modifier
 {
 	bool is_const = false;
@@ -49,7 +50,7 @@ struct QualifiedType {
 };
 
 struct Type {
-	enum class Kind { Void, Int, Float, Char, Short, Bool, Long, LongLong, Double, Pointer, Array, Function };
+	enum class Kind { Void, Int, Float, Char, Short, Bool, Long, LongLong, Double, Pointer, Array, Function, Struct };
 	enum class IntegerRank {
 		Bool = 0,
 		Char,       // covers char, signed char, unsigned char
@@ -62,11 +63,17 @@ struct Type {
 
 	QualifiedType element;
 
-	size_t array_size = 0;
-
 	bool is_signed = true;
 
+	size_t size = 0;
+	size_t array_size = 0;
 	std::vector<QualifiedType> param_types;
+
+
+
+	// Struct identity (for Kind::Struct)
+	NodeStruct* struct_decl = nullptr;
+
 	IntegerRank GetIntegerRank() {
 		switch (kind) {
 		case Type::Kind::Bool:
@@ -89,7 +96,9 @@ struct Type {
 
 	static std::shared_ptr<Type> GetCommonType(const std::shared_ptr<Type>& lhs, const std::shared_ptr<Type>& rhs);
 
-
+	static std::shared_ptr<Type> MakeStruct() {
+		return std::make_shared<Type>(Kind::Struct);
+	}
 	static std::shared_ptr<Type> MakeFloat() {
 		return std::make_shared<Type>(Kind::Float);
 	}
@@ -125,34 +134,7 @@ struct Type {
 	static std::shared_ptr<Type> MakePointer(const std::shared_ptr<Type>& target) {
 		return std::make_shared<Type>(Kind::Pointer, QualifiedType{ target });
 	}
-	size_t Size() const
-	{
-		switch (kind)
-		{
-		case Type::Kind::Char:
-			return 1;
-		case Type::Kind::Short:
-			return 2;
-		case Type::Kind::Int:
-			return 4;
-		case Type::Kind::Bool:
-			return 1;
-		case Type::Kind::Float:
-			return 4;
-		case Type::Kind::Long:
-		case Type::Kind::LongLong:
-		case Type::Kind::Double:
-		case Type::Kind::Pointer:
-			return 8;
-		case Type::Kind::Array:
-			return array_size * element.Size();
-		case Type::Kind::Void:
-			return 0;
-		default:
-			std::cerr << "Unknown base_type encountered in size calculation." << std::endl;
-			exit(EXIT_FAILURE);
-		}
-	}
+	size_t Size() const;
 
 	bool operator==(const Type& other) const {
 		if (kind != other.kind) return false;
@@ -230,6 +212,7 @@ inline std::string Type::ToString() const {
 		if (element.base_type)
 			return element.ToString() + "[" + std::to_string(array_size) + "]";
 		return "unknown[]";
+
 	}
 	return "unknown";
 }
@@ -579,6 +562,7 @@ namespace TypeInfo {
 		if (!qt.base_type) return false;
 		return qt.base_type->kind == Type::Kind::Int ||
 			qt.base_type->kind == Type::Kind::Short ||
+			qt.base_type->kind == Type::Kind::Char ||
 			qt.base_type->kind == Type::Kind::Long ||
 			qt.base_type->kind == Type::Kind::LongLong ||
 			qt.base_type->kind == Type::Kind::Float ||
@@ -595,6 +579,14 @@ namespace TypeInfo {
 			(qt.base_type->element.base_type) && (qt.base_type->element.base_type->kind == Type::Kind::Void);
 	}
 
+	inline bool IsStruct(const QualifiedType&qt)
+	{
+		if (!qt.base_type) return false;
+		if (qt.base_type->kind == Type::Kind::Struct)
+			return true;
+
+		return false;
+	}
 	inline bool IsVoid(const QualifiedType& qt) {
 		if (!qt.base_type) return false;
 
@@ -663,76 +655,10 @@ namespace TypeInfo {
 
 		return false;
 	}
-	inline size_t CalculateSizeInBytes(const QualifiedType& qt)
-	{
-		if (!qt.base_type) return 0;
-		switch (qt.base_type->kind)
-		{
-		case Type::Kind::Char:
-			return 1;
-		case Type::Kind::Short:
-			return 2;
-		case Type::Kind::Int:
-			return 4;
-		case Type::Kind::Bool:
-			return 1;
-		case Type::Kind::Float:
-			return 4;
-		case Type::Kind::Long:
-		case Type::Kind::LongLong:
-		case Type::Kind::Double:
-		case Type::Kind::Pointer:
-			return 8;
-		case Type::Kind::Array:
-			return qt.base_type->array_size * CalculateSizeInBytes(qt.base_type->element);
-		case Type::Kind::Void:
-			return 0;
-		default:
-			std::cerr << "Unknown base_type encountered in size calculation." << std::endl;
-			exit(EXIT_FAILURE);
-		}
-	}
 
-	inline std::string TypeToString(const QualifiedType& qt)
-	{
-		if (!qt.base_type) { return "Invalid base_type"; }
+	size_t CalculateSizeInBytes(const QualifiedType& qt);
 
-		std::string prefix = "";
-		if (qt.mod.is_const) prefix += "const ";
-		if (qt.mod.is_volatile) prefix += "volatile ";
-
-		switch (qt.base_type->kind)
-		{
-		case Type::Kind::Char:
-			return prefix + "char";
-		case Type::Kind::Short:
-			return prefix + "short";
-		case Type::Kind::Int:
-			return prefix + "int";
-		case Type::Kind::Long:
-			return prefix + "long";
-		case Type::Kind::LongLong:
-			return prefix + "long long";
-		case Type::Kind::Bool:
-			return prefix + "bool";
-		case Type::Kind::Float:
-			return prefix + "float";
-		case Type::Kind::Double:
-			return prefix + "double";
-		case Type::Kind::Void:
-			return prefix + "void";
-		case Type::Kind::Pointer:
-			if (qt.base_type->element.base_type)
-				return prefix + TypeToString(qt.base_type->element) + "*";
-			return prefix + "void*";
-		case Type::Kind::Array:
-			if (qt.base_type->element.base_type)
-				return prefix + TypeToString(qt.base_type->element) +
-				"[" + std::to_string(qt.base_type->array_size) + "]";
-		}
-
-		return prefix + "unknown";
-	}
+	std::string TypeToString(const QualifiedType& qt);
 
 	inline size_t GetTypeSize(const QualifiedType& qt) {
 		if (!qt.base_type) return 0;
@@ -742,35 +668,8 @@ namespace TypeInfo {
 		return CalculateSizeInBytes(qt);
 	}
 
-	inline size_t GetTypeAlignment(const QualifiedType& qt)
-	{
-		if (!qt.base_type) return 0;
-		switch (qt.base_type->kind)
-		{
-		case Type::Kind::Char:
-			return 1;
-		case Type::Kind::Short:
-			return 2;
-		case Type::Kind::Int:
-			return alignof(int);
-		case Type::Kind::Bool:
-			return 1;
-		case Type::Kind::Float:
-			return 4;
-		case Type::Kind::Long:
-		case Type::Kind::LongLong:
-		case Type::Kind::Double:
-		case Type::Kind::Array:
-			return 8;
-		case Type::Kind::Pointer:
-			return 8;
-		case Type::Kind::Void:
-			return 0;
-		default:
-			std::cerr << "Unknown base_type encountered in alignment calculation." << std::endl;
-			exit(EXIT_FAILURE);
-		}
-	}
+	size_t GetTypeAlignment(const QualifiedType& qt);
+
 	inline std::vector<size_t> GetArrayDimensions(const QualifiedType& qt)
 	{
 		std::vector<size_t> dimensions;

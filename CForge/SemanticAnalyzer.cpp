@@ -1,6 +1,9 @@
 #include "SemanticAnalyzer.h"
 #include "include/fmt/format.h"
 #include <algorithm>
+#include <unordered_set>
+
+#include "x86_64Memory.h"
 
 QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 {
@@ -198,6 +201,61 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			
 			return child_type;
 		}
+		QualifiedType operator()(NodeMemberAccess& access) const
+		{
+			auto type = analyzer->AnalyzeExpression(access.base);
+			if (!type.base_type) {
+				analyzer->ReportError("Cannot access member '" + access.member + "' on invalid type");
+				return QualifiedType{};
+			}
+
+			const NodeStruct* decl = nullptr;
+
+			if (access.isArrow) {
+				// Expect a pointer to a struct (adjust to your pointer representation)
+				if (!TypeInfo::IsPointer(type)) {
+					analyzer->ReportError("Member reference base type is not a pointer ('" + access.member + "')");
+					return QualifiedType{};
+				}
+				QualifiedType pointee = TypeInfo::GetPointeeType(type); // or *type.base_type->element
+				if (!pointee.base_type || pointee.base_type->kind != Type::Kind::Struct) {
+					analyzer->ReportError("Member reference base type is not a struct pointer ('" + access.member + "')");
+					return QualifiedType{};
+				}
+				decl = pointee.base_type->struct_decl;
+			}
+			else {
+				// Expect a direct struct value (not a pointer)
+				if (TypeInfo::IsPointer(type) || type.base_type->kind != Type::Kind::Struct) {
+					analyzer->ReportError("Cannot access member '" + access.member + "' on non-struct value (use '->' for pointers)");
+					return QualifiedType{};
+				}
+				decl = type.base_type->struct_decl;
+			}
+
+			if (decl && !decl->isComplete) {
+				if (auto completed = analyzer->symbols.LookupStruct(decl->name)) { // if your analyzer exposes this
+					decl = completed;
+				}
+			}
+
+			if (!decl || !decl->isComplete) {
+				analyzer->ReportError("Incomplete struct type in member access '" + access.member + "'");
+				return QualifiedType{};
+			}
+
+			auto it = std::ranges::find_if(decl->fields, [&](const StructField& field) {
+				return field.name == access.member;
+				});
+
+			if (it != decl->fields.end()) {
+				access.resolvedField = analyzer->_allocator.new_object<StructField>(*it);
+				return { it->type.base_type , type.mod};
+			}
+
+			analyzer->ReportError("Struct " + decl->name + " has no member named '" + access.member + "'");
+			return QualifiedType{};
+		}
 		QualifiedType operator()(NodeExprTernary& ternary) const {
 
 			auto condExpr = analyzer->AnalyzeExpression(ternary.condition);
@@ -222,16 +280,13 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 			if (list.values.empty()) {
 				return QualifiedType{};
 			}
-
 			// baseline element type
 			QualifiedType elementType = analyzer->AnalyzeExpression(list.values[0]);
-
-			for (size_t i = 1; i < list.values.size(); i++) {
+			for (size_t i = 1; i < list.values.size(); i++) { 
 				QualifiedType nextType = analyzer->AnalyzeExpression(list.values[i]);
 
 				// handle mixed types (e.g., int + float -> float)
 				elementType = QualifiedType{ Type::GetCommonType(elementType.base_type, nextType.base_type) };
-
 				if (!elementType.base_type) {
 					analyzer->ReportError("Semantic Error: Incompatible types in initializer list.");
 				}
@@ -239,8 +294,10 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 
 
 			auto arr = std::make_shared<Type>(Type::Kind::Array);
-			arr->element = elementType;
 			arr->array_size = list.values.size();
+			arr->size = elementType.Size() * arr->array_size;
+			arr->element = std::move(elementType);
+
 
 			return QualifiedType{ arr };
 		}
@@ -297,34 +354,68 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 		}
 		void operator()(NodeStatementVar& stat)
 		{
+			if (!stat.type.base_type) return;
 
-			if (stat.initializer) {
-				auto exprType = analyzer->AnalyzeExpression(stat.initializer);
-				auto& declaredType = stat.type;
+			auto baseType = TypeInfo::GetBaseType(stat.type);
+			if (!baseType.base_type) {
+				analyzer->ReportError("Invalid type for variable '" + stat.name + "'");
+				return;
+			}
 
+			const bool isPtr = TypeInfo::IsPointer(stat.type);
+			const bool isArray = TypeInfo::IsArray(stat.type);
 
-				if (TypeInfo::IsArray(declaredType)) {
-					//exprType = TypeInfo::MakePointerType(exprType.base_type->element);
-					stat.initializer->type = analyzer->EvaluateArrayVariable(stat);
+			if (baseType.base_type->kind == Type::Kind::Struct) {
+				auto decl = baseType.base_type->struct_decl;
+				if (!decl) {
+					analyzer->ReportError("Struct declaration missing for variable '" + stat.name + "'");
 					return;
 				}
 
-				if (!analyzer->IsAssignable(declaredType, *stat.initializer)) {
+				auto structNode = analyzer->symbols.LookupStruct(decl->name);
+				if (!structNode) {
+					analyzer->ReportError("Struct " + decl->name + " is not defined");
+					return;
+				}
 
-					analyzer->ReportError("Type Error: Cannot assign expression of type "
-						+ TypeInfo::TypeToString(exprType)
-						+ " to variable '" + stat.name + "'");
+				baseType.base_type->struct_decl = structNode;
+				baseType.base_type->size = structNode->size;
+
+				if (!structNode->isComplete && !isPtr) {
+					analyzer->ReportError("Struct " + decl->name + " is not complete");
+					return;
 				}
 			}
-			stat.id = ValueID::Create();
-			auto symbol = std::make_shared<Symbol>(stat.name, stat.type, stat.id, 0, false);
-			stat.symbol = symbol;
-			if (!analyzer->symbols.DeclareVariable(symbol)) {
-				analyzer->ReportError("Semantic Error: Variable '" + stat.name
-					+ "' already declared in this scope.");
+
+			const size_t align = TypeInfo::GetTypeAlignment(stat.type);
+			const size_t allocSize = Memory::AlignTo(stat.type.Size(), align);
+
+			if (stat.initializer) {
+				if (auto list = std::get_if<NodeExprInitList>(&stat.initializer->var)) {
+					analyzer->AnalyzeInitList(*list, stat.type);
+					stat.initializer->type = stat.type;
+				}
+				else {
+					auto exprType = analyzer->AnalyzeExpression(stat.initializer);
+					if (!analyzer->IsAssignable(stat.type, *stat.initializer)) {
+						analyzer->ReportError(
+							"Type Error: Cannot assign expression of type " +
+							TypeInfo::TypeToString(exprType) +
+							" to variable '" + stat.name + "'"
+						);
+					}
+				}
 			}
 
+			stat.id = ValueID::Create();
+			auto symbol = std::make_shared<Symbol>(stat.name, stat.type, stat.id, allocSize, false, false);
+			stat.symbol = symbol;
 
+			if (!analyzer->symbols.DeclareVariable(symbol)) {
+				analyzer->ReportError(
+					"Semantic Error: Variable '" + stat.name + "' already declared in this scope."
+				);
+			}
 		}
 		void operator()(const NodeBlock& block)
 		{
@@ -419,6 +510,7 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 
 		void operator()(const NodeStatementAssignment& assign)
 		{
+			if (!assign.expr) return;
 
 			auto varType = analyzer->AnalyzeExpression(assign.target);
 			if (varType.mod.is_const)
@@ -427,15 +519,12 @@ void SemanticAnalyzer::AnalyzeStatement(NodeStatement& statement)
 					+ " to " + TypeInfo::TypeToString(varType) + "");
 			}
 			auto exprType = analyzer->AnalyzeExpression(assign.expr);
-			if ((!TypeInfo::IsArithmetic(varType) && !TypeInfo::IsArithmetic(varType)) && (!TypeInfo::SameType(exprType, varType, false) 
-				|| (TypeInfo::GetPointerDepth(varType) != (TypeInfo::GetPointerDepth(exprType))))) {
+			if (!analyzer->IsAssignable(varType, *assign.expr)) {
 				analyzer->ReportError("Type Error: Cannot convert expression of type "
 					+ TypeInfo::TypeToString(exprType)
 					+ " to " + TypeInfo::TypeToString(varType) + "");
 			}
 
-
-			return;
 
 
 		}
@@ -497,6 +586,93 @@ QualifiedType SemanticAnalyzer::FlattenInitList(NodeExpr& expr, std::vector<cons
 	return exprType;
 }
 
+QualifiedType SemanticAnalyzer::AnalyzeInitList(const NodeExprInitList& list, const QualifiedType& targetType)
+{
+	if (!targetType.base_type) {
+		ReportError("Initializer list requires a target type.");
+		return QualifiedType{};
+	}
+
+	// Struct target: match positional elements against structNode->fields
+	if (TypeInfo::IsStruct(targetType)) {
+		NodeStruct* structDecl = targetType.base_type->struct_decl;
+		if (!structDecl ) {
+			ReportError("Cannot initialize incomplete struct type.");
+			return targetType;
+		}
+		if (auto decl = symbols.LookupStruct(structDecl->name))
+		{
+			if (!decl->isComplete)
+			{
+				ReportError("Cannot initialize incomplete struct type.");
+				return targetType;
+			}
+			*structDecl = *decl;
+		}
+			
+		if (list.values.size() > structDecl->fields.size()) {
+			ReportError("Too many initializers for struct '" + structDecl->name + "'.");
+		}
+
+		for (size_t i = 0; i < list.values.size() && i < structDecl->fields.size(); ++i) {
+			const StructField& field = structDecl->fields[i];
+			AnalyzeInitValue(*list.values[i], field.type);
+		}
+
+		// Remaining fields in structNode->fields are implicitly zero-initialized.
+		return targetType;
+	}
+
+	// check each element against element type (and support unsized `arr[]`)
+	if (TypeInfo::IsArray(targetType)) {
+		QualifiedType elemType = targetType.base_type->element;
+		auto dims = TypeInfo::GetArrayDimensions(targetType);
+		if (!dims.empty() &&
+			list.values.size() > targetType.base_type->array_size) {
+			ReportError("Too many elements in array initializer.");
+		}
+
+		for (auto* val : list.values) {
+			AnalyzeInitValue(*val, elemType);
+		}
+
+		if (dims.empty() == 0) {
+			auto sized = std::make_shared<Type>(*targetType.base_type);
+			sized->array_size = list.values.size();
+			sized->size = elemType.Size() * sized->array_size;
+			return QualifiedType{ sized };
+		}
+
+		return targetType;
+	}
+
+	// Scalar target (e.g. `int x = { 1 };`)
+	if (list.values.size() > 1) {
+		ReportError("Excess elements in scalar initializer.");
+	}
+	if (!list.values.empty()) {
+		AnalyzeInitValue(*list.values[0], targetType);
+	}
+	return targetType;
+}
+
+void SemanticAnalyzer::AnalyzeInitValue(NodeExpr& expr, const QualifiedType& expectedType)
+{
+	if (auto* nestedList = std::get_if<NodeExprInitList>(&expr.var)) {
+		AnalyzeInitList(*nestedList, expectedType);
+		expr.type = expectedType;
+		return;
+	}
+
+	QualifiedType actualType = AnalyzeExpression(&expr);
+	if (!IsAssignable(actualType, expectedType)) {
+		ReportError("Incompatible initializer type.");
+	}else
+	{
+		expr.type = expectedType;
+	}
+}
+
 QualifiedType SemanticAnalyzer::EvaluateArrayVariable(NodeStatementVar& arr)
 {
 	std::vector<size_t> dimSizes = TypeInfo::GetArrayDimensions(arr.type);
@@ -548,6 +724,38 @@ QualifiedType SemanticAnalyzer::EvaluateArrayVariable(NodeStatementVar& arr)
 
 
 	return arr.type.base_type->element;
+}
+
+void SemanticAnalyzer::AnalyzeStructVariable(const NodeStatementVar& _struct)
+{
+
+	if (!TypeInfo::IsStruct(_struct.type) || !_struct.type.base_type->struct_decl) return;
+
+	auto decl = _struct.type.base_type->struct_decl;
+	
+	if (auto list = std::get_if<NodeExprInitList>(&_struct.initializer->var))
+	{
+		if (list->values.size() > decl->fields.size()) //Should be a warning
+		{
+			ReportError("Too many elements in struct initializer");
+		}
+		for (size_t i = 0; i < list->values.size(); i++)
+		{
+			if (i < decl->fields.size())
+			{
+				const auto& fieldType = decl->fields[i].type;
+				auto& srcType = list->values[i]->type;
+				if (!IsAssignable(fieldType, srcType))
+				{
+					ReportError("incompatible types when initializing type '" + fieldType.ToString() +   "' using type '" + srcType.ToString() +"'");
+				}
+				else
+				{
+					srcType = fieldType;
+				}
+			}
+		}
+	}
 }
 
 void SemanticAnalyzer::ValidateArrayInitializer(const NodeStatementVar& arr) {
@@ -621,8 +829,8 @@ void SemanticAnalyzer::AnalyzeFunction(NodeFunction& func)
 	currentFunctionName = func.name;
 	currentFunctionReturnType = func.retType;
 	currentFunctionHasReturn = false;
-
 	symbols.stackOffset = 0;
+
 	symbols.EnterScope();
 	for (auto& var : func.parameters)
 	{
@@ -642,11 +850,7 @@ void SemanticAnalyzer::AnalyzeFunction(NodeFunction& func)
 		ReportError("Semantic Error: Function '" + func.name
 			+ "' has non-void return type but is missing a return statement");
 	}
-	size_t total_bytes = symbols.stackOffset;
-	if (total_bytes % 16 != 0) {
-		total_bytes += (16 - (total_bytes % 16));
-	}
-	func.stack_size = total_bytes;
+	
 	symbols.SetFunctionHasReturn(func.name, currentFunctionHasReturn);
 
 	symbols.ExitScope();
@@ -658,8 +862,25 @@ void SemanticAnalyzer::AnalyzeFunction(NodeFunction& func)
 void SemanticAnalyzer::AnalyzeBlock(const NodeBlock& block, bool createScope) {
 	if (createScope) symbols.EnterScope();
 
-	for (const auto& stat : block.statements) {
-		AnalyzeStatement(*stat);
+	for (auto& stat : block.statements) {
+		if (auto statement = std::get_if<NodeStatement*>(&stat)) {
+			if (!*statement) continue;
+
+			AnalyzeStatement(*(*statement));
+		}
+		if (auto structNode = std::get_if<NodeStruct*>(&stat)) {
+			if (!*structNode) continue;
+
+			auto status = symbols.DeclareStruct(*structNode);
+			if (status == SymbolTable::StructDeclStatus::DuplicateDefinition) {
+				ReportError("Struct '" + (*structNode)->name + "' is already defined in this scope.");
+				continue;
+			}
+			if ((*structNode)->isComplete) {
+				LayoutStruct(*structNode);
+			}
+		}
+		
 	}
 
 	if (createScope) symbols.ExitScope();
@@ -678,6 +899,19 @@ void SemanticAnalyzer::AnalyzeProg(NodeProg& prog)
 		else if (auto var = std::get_if<NodeStatementVar*>(&item.decl))
 		{
 			ParseGlobalVar(*var);
+		}
+		else if (auto* structNode = std::get_if<NodeStruct*>(&item.decl)) {
+			if (!*structNode) continue;
+
+			auto status = symbols.DeclareStruct(*structNode);
+			if (status == SymbolTable::StructDeclStatus::DuplicateDefinition) {
+				ReportError("Struct '" + (*structNode)->name + "' is already defined in this scope.");
+				continue;
+			}
+
+			if ((*structNode)->isComplete) {
+				LayoutStruct(*structNode);
+			}
 		}
 	}
 
@@ -701,8 +935,19 @@ void SemanticAnalyzer::ParseGlobalVar(NodeStatementVar* varDecl)
 		}
 	}
 	varDecl->id = ValueID::Create();
-
-	auto symbol = std::make_shared<Symbol>(varDecl->name, varDecl->type, varDecl->id, 0, false, true);
+	if (varDecl->type.base_type->kind == Type::Kind::Struct)
+	{
+		if (auto decl = varDecl->type.base_type->struct_decl) {
+			if (auto structNode = symbols.LookupStruct(decl->name))
+			{	
+				varDecl->type.base_type->struct_decl = structNode;
+			}else
+			{
+				ReportError("Struct " + decl->name + " is not defined");
+			}
+		}
+	}
+	auto symbol = std::make_shared<Symbol>(varDecl->name, varDecl->type,varDecl->id, 0, false, true);
 	varDecl->symbol = symbol;
 	if (!symbols.DeclareVariable(symbol)) {
 		ReportError("Semantic Error: Variable '" + varDecl->name
@@ -747,6 +992,57 @@ void SemanticAnalyzer::ParseFunction(NodeFunction* func)
 		AnalyzeFunction(*func);
 	}
 
+}
+
+void SemanticAnalyzer::LayoutStruct(NodeStruct* structNode)
+{
+	if (!structNode || !structNode->isComplete) return;
+
+	size_t currentOffset = 0;
+	size_t maxAlign = 1;
+
+	std::unordered_set<std::string> seenFields;
+	seenFields.reserve(structNode->fields.size());
+
+	size_t fieldIndex = 0;
+	for (auto& field : structNode->fields) {
+		// Resolve field type (e.g., if it references a struct tag, look up via symbols.LookupStruct)
+		if (!field.type.base_type) continue;
+
+		
+		if (auto elemStruct = TypeInfo::GetBaseType(field.type)) {
+
+			if (TypeInfo::IsStruct(elemStruct)) {
+				if (auto struc = symbols.LookupStruct(elemStruct.base_type->struct_decl->name)) {
+					field.type.base_type->struct_decl = struc;
+					elemStruct.base_type->struct_decl = struc;
+					if (!struc->isComplete)
+					{
+						ReportError("Field '" + field.name + "' in struct '" + structNode->name + "' uses incomplete struct '" + struc->name + "'");
+						continue;
+					}
+				}
+			}
+		}
+		if (!seenFields.insert(field.name).second) {
+			ReportError("Duplicate field '" + field.name + "' in struct '" + structNode->name + "'");
+			continue;
+		}
+
+		
+		size_t fieldSize = field.type.Size();
+		size_t fieldAlign = TypeInfo::GetTypeAlignment(field.type);
+
+		currentOffset = Memory::AlignTo(currentOffset, fieldAlign);
+		field.offset = currentOffset;
+		field.fieldIndex = fieldIndex++;
+		currentOffset += fieldSize;
+
+		maxAlign = std::max(fieldAlign, maxAlign);
+	}
+
+	structNode->align = maxAlign;
+	structNode->size = Memory::AlignTo(currentOffset, maxAlign);
 }
 
 void SemanticAnalyzer::ReportError(const std::string& error) {
@@ -801,11 +1097,44 @@ bool SemanticAnalyzer::IsLValue(const NodeExpr& expr)
 		}, expr.var);
 }
 
-bool SemanticAnalyzer::IsAssignable(const QualifiedType& dest, const NodeExpr& src) {
+bool SemanticAnalyzer::IsAssignable(const QualifiedType& dest,NodeExpr& src) {
 
-	if (!dest.base_type) return false;
+	auto srcType = AnalyzeExpression(&src);
+	if (!dest.base_type || !srcType.base_type) return false;
+
+	auto destType = dest.base_type;
+
 	if (TypeInfo::IsArithmetic(dest) && TypeInfo::IsArithmetic(src.type)) {
 		return true;
+	}
+
+	if (dest.base_type->kind == Type::Kind::Struct)
+	{
+		if (srcType.base_type->kind != Type::Kind::Array)
+		{
+			ReportError("Invalid Initializer");
+			return false;
+
+		}
+		if (auto decl = dest.base_type->struct_decl) {
+
+			if (auto structNode = symbols.LookupStruct(decl->name))
+			{
+				for (size_t i = 0; i < srcType.base_type->array_size; i++)
+				{
+					if (i < structNode->fields.size())
+					{
+						if (!IsAssignable(structNode->fields[i].type, TypeInfo::GetBaseType(srcType)))
+						{
+							ReportError("Cannot assign to field in struct '" + structNode->name +"'" );
+							return false;
+						}
+					}
+				}
+
+				return true;
+			}
+		}
 	}
 	if (TypeInfo::SameType(dest, src.type, false)) {
 		return true;
@@ -824,6 +1153,59 @@ bool SemanticAnalyzer::IsAssignable(const QualifiedType& dest, const NodeExpr& s
 				}, intLit->value);
 
 		}
+	}
+
+	return false;
+}
+
+bool SemanticAnalyzer::IsAssignable(const QualifiedType& destType, const QualifiedType& srcType)
+{
+
+	if (!destType.base_type || !srcType.base_type) return false;
+
+	if (TypeInfo::IsArithmetic(destType) && TypeInfo::IsArithmetic(srcType)) {
+		return true;
+	}
+
+	if (destType.base_type->kind == Type::Kind::Struct)
+	{
+		if (srcType.base_type->kind != Type::Kind::Array && !TypeInfo::IsStruct(srcType))
+		{
+			ReportError("Invalid Initializer");
+			return false;
+
+		}
+		if (auto decl = destType.base_type->struct_decl) {
+
+			if (auto structNode = symbols.LookupStruct(decl->name))
+			{
+
+				if (TypeInfo::IsStruct(srcType))
+				{
+					if (srcType.base_type->struct_decl->name != decl->name)
+					{
+						return false;
+					}
+				}
+				else {
+					for (size_t i = 0; i < srcType.base_type->array_size; i++)
+					{
+						if (i < structNode->fields.size())
+						{
+							if (!IsAssignable(structNode->fields[i].type, TypeInfo::GetBaseType(srcType)))
+							{
+								return false;
+							}
+						}
+					}
+				}
+
+				return true;
+			}
+		}
+	}
+	if (TypeInfo::SameType(destType, srcType, false)) {
+		return true;
 	}
 
 	return false;

@@ -261,8 +261,9 @@ private:
         }
         else if (auto constant = std::get_if<IRExprConst>(&expr->expr))
         {
+            Memory::OperandSize size = static_cast<Memory::OperandSize>(expr->type.Size());
             return MachineOperand::Immediate(
-                constant->data, constant->GetSize()
+                constant->data, size
             );
         
         }
@@ -330,10 +331,6 @@ private:
                     }
                     ir.Emit(cmpInst);
 
-                    MachineInstruction setInst;
-                    setInst.opcode = ir.GetMachineOpcode(*op, bin.dst->type.base_type->is_signed);
-                    setInst.operands = { *dst }; // dst must be an 8-bit byte register/mem
-                    ir.Emit(setInst);
                 }
 
                 // =========================================================================
@@ -514,10 +511,20 @@ private:
                 
             }
             void operator()(const TACJump& jump) {
-                ir.Emit(MachineInstruction{
-                MachineOpcode::JMP,
-               { MachineOperand::Label(jump.label) }
-                    });
+
+                if (jump.jmpCode)
+                {
+                    ir.Emit(MachineInstruction{
+						ir.GetJumpOpcode(*jump.jmpCode),
+              { MachineOperand::Label(jump.label) }
+                        });
+                }
+                else {
+                    ir.Emit(MachineInstruction{
+                    MachineOpcode::JMP,
+                   { MachineOperand::Label(jump.label) }
+                        });
+                }
             }
             void operator()(const TACLabel& label) {
                 ir.Emit(MachineInstruction{

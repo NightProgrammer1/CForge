@@ -28,6 +28,16 @@ struct NodeExprUnary
 	
 };
 
+struct StructField;
+
+struct NodeMemberAccess {
+	NodeExpr* base = nullptr;    
+	std::string member;            
+	bool isArrow = false;          
+	const StructField* resolvedField = nullptr; 
+	QualifiedType resolvedType;    
+};
+
 struct NodeExprTernary
 {
 	NodeExpr* condition = nullptr;
@@ -109,7 +119,8 @@ typedef std::variant<
 	NodeExprBinary, // 3
 	NodeExprCompare, // 4
 	NodeExprVoid,    // 5
-	NodeExprUnary,   // 6
+	NodeExprUnary,
+	NodeMemberAccess,
 	NodeExprTernary,
 	NodeExprCall,    // 7
 	NodeExprAssignment, // 8
@@ -146,9 +157,11 @@ struct NodeStatementVar
 struct NodeStatement;
 
 
+struct NodeStruct;
+
 struct NodeBlock
 {
-	std::vector<NodeStatement*> statements;
+	std::vector<std::variant<NodeStatement*, NodeStruct*>> statements;
 
 };
 
@@ -242,9 +255,23 @@ struct NodeTypedef {
 	QualifiedType targetType;
 };
 
+struct StructField {
+	std::string name;
+	QualifiedType type;
+	size_t offset = 0; 
+	size_t fieldIndex = 0;      
+};
+
+struct NodeStruct {
+	std::string name;
+	std::vector<StructField> fields;
+	size_t size = 0;
+	size_t align = 1;
+	bool isComplete = false; // False for forward declarations like `struct Node;`
+};
 
 struct NodeTopLevel {
-	std::variant<NodeFunction*, NodeStatementVar*, NodeTypedef*> decl;
+	std::variant<NodeFunction*, NodeStatementVar*, NodeTypedef*, NodeStruct*> decl;
 };
 
 struct NodeProg {

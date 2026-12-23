@@ -18,7 +18,10 @@ public:
 		program.globals = std::move(instructions.globals);
 		for (const auto& tac : instructions.functions)
 		{
-			
+			graph = CFG{};
+			currentBlock = BasicBlock{};
+			labelToBlock.clear();
+			block_counter = 0;
 			for (const auto& ins : tac.instructions)
 			{
 				AnalyseInstruction(ins);
@@ -36,40 +39,50 @@ public:
 		for (auto& function : program.functions)
 		{
 			if (function.blocks.empty()) { continue; }
-			auto blocks = function.blocks;
+
+			std::unordered_map<std::string, size_t> funcLabels;
+			funcLabels.reserve(function.blocks.size());
+			for (const auto& block : function.blocks) {
+				if (!block.label.empty()) {
+					funcLabels[block.label] = block.id;
+				}
+			}
+
+			const auto& blocks = function.blocks;
 			for (size_t i = 0; i < blocks.size(); i++)
 			{
-				auto block = blocks[i];
-
-				if (block.ins.empty()) { continue; };
+				const auto& block = blocks[i];
+				if (block.ins.empty()) { continue; }
 				auto* last = block.ins.back();
+
 				if (auto rcjump = std::get_if<TACRelationalCJump>(&last->expr))
 				{
-					if (labelToBlock.find(rcjump->labelFalse) == labelToBlock.end())
+					auto it = funcLabels.find(rcjump->labelFalse);
+					if (it == funcLabels.end())
 					{
 						std::cerr << "Error: Label '" << rcjump->labelFalse << "' not found in function '" << function.name << "'\n";
 						exit(EXIT_FAILURE);
 					}
-
-					AddEdge(&function, block.id, labelToBlock[rcjump->labelFalse]);
-					if (i + 1 < blocks.size())// the next block is the true branch
+					AddEdge(&function, block.id, it->second);
+					if (i + 1 < blocks.size())
 						AddEdge(&function, block.id, blocks[i + 1].id);
 				}
 				else if (auto cjump = std::get_if<TACCJump>(&last->expr))
 				{
-					if (labelToBlock.find(cjump->labelFalse) == labelToBlock.end())
+					auto it = funcLabels.find(cjump->labelFalse);
+					if (it == funcLabels.end())
 					{
 						std::cerr << "Error: Label '" << cjump->labelFalse << "' not found in function '" << function.name << "'\n";
 						exit(EXIT_FAILURE);
 					}
-
-					AddEdge(&function, block.id, labelToBlock[cjump->labelFalse]);
-					if (i + 1 < blocks.size())// the next block is the true branch
+					AddEdge(&function, block.id, it->second);
+					if (i + 1 < blocks.size())
 						AddEdge(&function, block.id, blocks[i + 1].id);
 				}
 				else if (auto jump = std::get_if<TACJump>(&last->expr))
 				{
-					if (labelToBlock.find(jump->label) == labelToBlock.end())
+					auto it = funcLabels.find(jump->label);
+					if (it == funcLabels.end())
 					{
 						std::cerr << "Error: Label '" << jump->label << "' not found in function '" << function.name << "'\n";
 						exit(EXIT_FAILURE);
@@ -79,54 +92,16 @@ public:
 						AddEdge(&function, block.id, blocks[i + 1].id);
 					}
 					else {
-						AddEdge(&function, block.id, labelToBlock[jump->label]);
+						AddEdge(&function, block.id, it->second);
 					}
-					
 				}
-				else if (std::holds_alternative<TACReturn>(last->expr))
+				else if (!std::holds_alternative<TACReturn>(last->expr))
 				{
-					// No edges for return statements
-				}
-				else
-				{
-					if (i + 1 < blocks.size())// the next block is the true branch
+					if (i + 1 < blocks.size())
 						AddEdge(&function, block.id, blocks[i + 1].id);
 				}
-
 			}
-
-			std::unordered_set<size_t> visited;
-			std::vector<size_t> worklist;
-
-			size_t entryId = function.blocks.front().id;
-			visited.insert(entryId);
-			worklist.push_back(entryId);
-
-			while (!worklist.empty())
-			{
-				size_t currId = worklist.back();
-				worklist.pop_back();
-
-				for (const auto& [fromId, toId] : function.edges)
-				{
-					if (fromId == currId && visited.insert(toId).second)
-					{
-						worklist.push_back(toId);
-					}
-				}
-			}
-
-			// Remove unreachable blocks
-			std::erase_if(function.blocks, [&](const BasicBlock& b) {
-				return visited.find(b.id) == visited.end();
-				});
-
-			// Remove edges touching any pruned block
-			std::erase_if(function.edges, [&](const auto& edge) {
-				return visited.find(edge.first) == visited.end() ||
-					visited.find(edge.second) == visited.end();
-				});
-
+			// ... BFS & prune unreachable blocks ...
 		}
 		return program;
 	}

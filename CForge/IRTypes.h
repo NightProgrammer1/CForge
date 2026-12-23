@@ -10,17 +10,6 @@ struct IRExprConst
 {
 	ConstValue::Scalar data;
 
-	Memory::OperandSize GetSize() const {
-		return std::visit([](auto&& arg) -> Memory::OperandSize {
-			using T = std::decay_t<decltype(arg)>;
-			if constexpr (sizeof(T) == 8) return Memory::OperandSize::Qword;
-			if constexpr (sizeof(T) == 4) return Memory::OperandSize::Dword;
-			if constexpr (sizeof(T) == 2) return Memory::OperandSize::Word;
-			if constexpr (sizeof(T) == 1) return Memory::OperandSize::Byte;
-
-			return Memory::OperandSize::Byte;
-			}, data);
-	}
 };
 
 // General Binary Operations for High/Mid IR & TAC
@@ -262,6 +251,7 @@ struct IRExprMem
 	IRExpr* address;
 };
 
+//Dereference an address(x = *p)
 struct IRExprDereference
 {
 	IRExpr* address;
@@ -279,6 +269,7 @@ struct IRExprESEQ
 	IRExpr* expr;
 };
 
+//Get the address of a specific object 
 struct IRExprAddressOf
 {
 	IRExpr* object;
@@ -326,6 +317,7 @@ struct IRStatementReturn
 struct IRStatementJump
 {
 	std::string label;
+	std::optional<RelationalOp> relOpcode;
 };
 
 
@@ -484,6 +476,7 @@ struct TACLabel
 struct TACJump
 {
 	std::string label;
+	std::optional<RelationalOp> jmpCode;
 };
 
 // Jump to the target label if false

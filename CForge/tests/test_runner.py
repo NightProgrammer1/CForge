@@ -33,7 +33,13 @@ TEST_EXPECTATIONS = {
     "pointer_typedef.c": 99,
     "sizeof_plus_side_effect.c": 10,
     "sizeof_inside_arithmetic.c": 6,
-    "ternary_max.c": 3
+    "ternary_max.c": 3,
+    "struct_offset_padding.c": 0,
+    "nested_struct.c": 100,
+    "global_struct.c" : 0,
+    "struct_inside_array_inside_struct.c": 5,
+    "pointer_struct_arrow_access.c": 0,
+    "typedef_structs.c": 10
 }
 
 GREEN = "\033[92m"

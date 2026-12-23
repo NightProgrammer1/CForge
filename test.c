@@ -1,40 +1,43 @@
-// A. Missing semicolon before a statement inside a block
-int test_missing_semi_before_stmt(int a) {
-    int b = 1
-        int c = 2;
-    return b + c;
-}
+typedef struct Node Node;
 
-// B. Missing semicolon right before a closing brace '}'
-int test_missing_semi_before_brace(int a) {
-    if (a > 0) {
-        int b = 5
-    }
-    return a;
-}
+typedef struct {
+    int x;
+    int y;
+} Vec2;
 
-// C. Unexpected semicolon inside an expression
-int test_unexpected_semi(void) {
-    int x = ;
-    int y = 9;
-    return y;
-}
+struct Node {
+    int id;
+    Vec2 pos;
+    Vec2 trail[2];
+    Node* next;
+} pool_head, * pool_tail;
 
-// D. Malformed condition in braceless if, followed by valid statement
-int test_bad_if_cond(int x) {
-    if (x + )
-        x = 1;
-    return x;
-}
+int main(void) {
+    struct Node a;
+    struct Node b;
 
-// E. Multiple syntax errors in one file (verifies multi-error reporting)
-int bad_fn_one(void) {
-    int a = 1
-        return a;
-}
+    a.id = 1;
+    a.pos.x = 10;
+    a.pos.y = 20;
+    a.trail[0].x = 1;
+    a.trail[0].y = 2;
+    a.trail[1].x = 5;
+    a.trail[1].y = 6;
+    a.next = &b;
 
-int bad_fn_two(int z) {
-    if (z > )
-        z = 2;
-    return z;
+    b.id = 2;
+    b.pos.x = 30;
+    b.pos.y = 40;
+    b.trail[0].x = 0;
+    b.trail[0].y = 0;
+    b.trail[1].x = 0;
+    b.trail[1].y = 0;
+    b.next = 0;
+
+    pool_head.id = 0;
+    pool_tail = &a;
+
+    // Field-by-field updates instead of aggregate `b = a;` 
+    int sum = a.trail[1].x + a.next->pos.y + pool_tail->pos.x;
+    return sum; // 5 + 40 + 10 = 55 
 }

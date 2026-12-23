@@ -36,7 +36,8 @@ private:
     {
         if (src.size == targetSize)
             return src;
-
+        if (auto imm = std::get_if<ImmediateOperand>(&src.operand))
+            return src;
         auto scratch = MachineOperand::PhysicalReg(SCRATCH, targetSize);
 
         Move(scratch, src, targetSize, fixed_stream);

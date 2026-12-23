@@ -2,7 +2,281 @@
 #include <algorithm>
 #include <unordered_set>
 #include "SymbolTable.h"
+#include <cassert>
 
+
+std::optional<ConstValue> ConstantFolder::EvaluateExpr(const NodeExpr* expr, ExprContext ctx) {
+	if (!expr) return std::nullopt;
+
+	struct Visitor {
+		ConstantFolder* folder;
+		ExprContext ctx;
+		const NodeExpr* expr;
+
+		std::optional<ConstValue> operator()(const NodeExprLiteral& lit) {
+			ConstValue::Scalar scalarVal = std::visit([](auto&& val) -> ConstValue::Scalar {
+				return val;
+				}, lit.value);
+			return ConstValue{ scalarVal };
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprVoid&) {
+			return std::nullopt;
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprIdent& var) {
+			if (!var.type.mod.is_const || TypeInfo::IsPointer(var.type)) {
+				return std::nullopt;
+			}
+			if (auto value = folder->GetVariable(var.id)) {
+				return *value;
+			}
+			return std::nullopt;
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprBinary& bin) {
+			return folder->EvaluateBinOp(bin.op, bin.left, bin.right, expr->type.base_type);
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprCompare& bin) {
+			return folder->EvaluateBinOp(bin.op, bin.left, bin.right, expr->type.base_type);
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprUnary& un) {
+			if (un.op == TokenType::_sizeof) {
+				return ConstValue{ un.expr->type.Size() };
+			}
+
+			if (un.op == TokenType::ampersand) {
+				if (auto var = std::get_if<NodeExprIdent>(&un.expr->var)) {
+					return ConstValue{ ConstValue::Pointer{ var->id } };
+				}
+				return folder->EvaluateExpr(un.expr, ExprContext::LValue);
+			}
+
+			if (un.op == TokenType::star) {
+				auto ptrVal = folder->EvaluateExpr(un.expr);
+				if (ctx == ExprContext::LValue) {
+					return ptrVal;
+				}
+				if (ptrVal && ptrVal->is_pointer()) {
+					const auto* ptr = ptrVal->get_pointer();
+					if (auto arrayVal = folder->GetVariable(ptr->variable_id)) {
+						std::vector<size_t> finalIndices = ptr->indices;
+						if (finalIndices.empty()) {
+							finalIndices.push_back(ptr->element_offset);
+						}
+						else {
+							finalIndices.back() += ptr->element_offset;
+						}
+						if (auto value = ConstValue::get_value_from_array(&*arrayVal, finalIndices)) {
+							return *value;
+						}
+					}
+				}
+				return std::nullopt;
+			}
+
+			if (auto* ident = std::get_if<NodeExprIdent>(&un.expr->var)) {
+				auto var = folder->GetVariable(ident->id);
+				if (!var) return std::nullopt;
+
+				ConstValue originalVal = *var;
+				return std::visit([this, var, un](auto val) -> std::optional<ConstValue> {
+					using T = decltype(val);
+					if constexpr (std::is_same_v<T, bool>) {
+						if (un.op == TokenType::_not) {
+							return ConstValue{ ConstValue::Scalar{ !val } };
+						}
+						return std::nullopt;
+					}
+					else {
+						T mutatedVal = val;
+						T resultVal = val;
+						switch (un.op) {
+						case TokenType::pre_increment:
+							resultVal = ++mutatedVal;
+							*var = ConstValue{ ConstValue::Scalar{ mutatedVal } };
+							return ConstValue{ ConstValue::Scalar{ resultVal } };
+						case TokenType::post_increment:
+							resultVal = mutatedVal++;
+							*var = ConstValue{ ConstValue::Scalar{ mutatedVal } };
+							return ConstValue{ ConstValue::Scalar{ resultVal } };
+						case TokenType::pre_decrement:
+							resultVal = --mutatedVal;
+							*var = ConstValue{ ConstValue::Scalar{ mutatedVal } };
+							return ConstValue{ ConstValue::Scalar{ resultVal } };
+						case TokenType::post_decrement:
+							resultVal = mutatedVal--;
+							*var = ConstValue{ ConstValue::Scalar{ mutatedVal } };
+							return ConstValue{ ConstValue::Scalar{ resultVal } };
+						case TokenType::_not:
+							return ConstValue{ ConstValue::Scalar{ !val } };
+						case TokenType::negate:
+							return ConstValue{ ConstValue::Scalar{ -val } };
+						default:
+							return std::nullopt;
+						}
+					}
+				}, originalVal.get_scalar());
+			}
+
+			auto val = folder->EvaluateExpr(un.expr);
+			if (!val || !val->is_scalar()) return std::nullopt;
+			return std::visit([un](auto val) -> std::optional<ConstValue> {
+				using T = decltype(val);
+				switch (un.op) {
+				case TokenType::_not:
+					return ConstValue{ ConstValue::Scalar{ !val } };
+				case TokenType::negate:
+					if constexpr (std::is_same_v<T, bool>) {
+						return std::nullopt;
+					}
+					else {
+						return ConstValue{ ConstValue::Scalar{ -val } };
+					}
+				default:
+					return std::nullopt;
+				}
+			}, val->get_scalar());
+		}
+
+		std::optional<ConstValue> operator()(const NodeMemberAccess& access) {
+			if (access.isArrow || !access.resolvedField) return std::nullopt;
+			auto baseVal = folder->EvaluateExpr(access.base, ctx);
+			if (!baseVal || !baseVal->is_array()) return std::nullopt;
+			auto elements = baseVal->get_array();
+			size_t idx = access.resolvedField->fieldIndex;
+			if (idx >= elements->size()) return std::nullopt;
+			return (*elements)[idx];
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprTernary&) {
+			return std::nullopt;
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprCall& call) {
+			assert(call.func->body && "Function has no body");
+			folder->EnterScope();
+			for (size_t i = 0; i < call.func->parameters.size(); ++i) {
+				if (i >= call.args.size()) {
+					folder->ExitScope();
+					return std::nullopt;
+				}
+				if (auto foldedArg = folder->EvaluateExpr(call.args[i])) {
+					if (!folder->GenerateVariable(call.func->parameters[i].id, std::move(*foldedArg))) {
+						folder->ExitScope();
+						return std::nullopt;
+					}
+				}
+				else {
+					folder->ExitScope();
+					return std::nullopt;
+				}
+			}
+			folder->ExitScope();
+			return std::nullopt;
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprAssignment& assign) {
+			auto val = folder->EvaluateExpr(assign.expr);
+			if (!val) return std::nullopt;
+			auto id = folder->GetID(assign.target);
+			if (id == ValueID::INVALID_ID) return std::nullopt;
+			folder->SetVariableValue(id, std::move(*val));
+			return val;
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprInitList& assign) {
+			std::vector<ConstValue> arrayVal;
+			for (auto value : assign.values) {
+				if (auto val = folder->EvaluateExpr(value)) {
+					arrayVal.push_back(std::move(*val));
+				}
+				else {
+					return std::nullopt;
+				}
+			}
+			return ConstValue{ arrayVal };
+		}
+
+		std::optional<ConstValue> operator()(const NodeExprArrayAccess& access) {
+			size_t arrayId = folder->GetID(access.array);
+			std::vector<size_t> indices;
+			for (auto* idxExpr : access.indices) {
+				if (auto val = folder->EvaluateExpr(idxExpr)) {
+					if (auto* scalar = std::get_if<int>(&val->get_scalar())) {
+						indices.push_back(*scalar);
+					}
+				}
+				else {
+					return std::nullopt;
+				}
+			}
+
+			if (ctx == ExprContext::LValue) {
+				return ConstValue{ ConstValue::Pointer{ arrayId, std::move(indices) } };
+			}
+			if (auto val = folder->GetVariable(arrayId)) {
+				if (val->is_array()) {
+					if (auto* result = ConstValue::get_value_from_array(&*val, indices)) {
+						return *result;
+					}
+				}
+			}
+			return std::nullopt;
+		}
+	};
+
+	return std::visit(Visitor{ this, ctx, expr }, expr->var);
+}
+
+std::optional<ConstValue> ConstantFolder::EvaluateBinOp(TokenType op, const NodeExpr* lhsExpr,
+	const NodeExpr* rhsExpr, const std::shared_ptr<Type>& commonType) {
+	auto lhsVal = EvaluateExpr(lhsExpr);
+	auto rhsVal = EvaluateExpr(rhsExpr);
+	if (!lhsVal || !rhsVal || !lhsVal->is_scalar() || !rhsVal->is_scalar()) return std::nullopt;
+	if (!commonType) return std::nullopt;
+
+	ConstValue::Scalar lPromoted = ConstValue::cast_to_type(lhsVal->get_scalar(), commonType);
+	ConstValue::Scalar rPromoted = ConstValue::cast_to_type(rhsVal->get_scalar(), commonType);
+
+	return std::visit([op](auto&& l, auto&& r) -> std::optional<ConstValue> {
+		using CommonPrimitive = std::decay_t<decltype(l)>;
+		if constexpr (!std::is_same_v<CommonPrimitive, std::decay_t<decltype(r)>>) {
+			return std::nullopt;
+		}
+		else {
+			switch (op) {
+			case TokenType::plus:
+				return ConstValue{ ConstValue::Scalar{ static_cast<CommonPrimitive>(l + r) } };
+			case TokenType::sub:
+				return ConstValue{ ConstValue::Scalar{ static_cast<CommonPrimitive>(l - r) } };
+			case TokenType::star:
+				return ConstValue{ ConstValue::Scalar{ static_cast<CommonPrimitive>(l * r) } };
+			case TokenType::div:
+				if (r == 0) return std::nullopt;
+				return ConstValue{ ConstValue::Scalar{ static_cast<CommonPrimitive>(l / r) } };
+			case TokenType::less:
+				return ConstValue{ ConstValue::Scalar{ l < r } };
+			case TokenType::less_equal:
+				return ConstValue{ ConstValue::Scalar{ l <= r } };
+			case TokenType::greater:
+				return ConstValue{ ConstValue::Scalar{ l > r } };
+			case TokenType::greater_equal:
+				return ConstValue{ ConstValue::Scalar{ l >= r } };
+			case TokenType::equal_equal:
+				return ConstValue{ ConstValue::Scalar{ l == r } };
+			case TokenType::not_equal:
+				return ConstValue{ ConstValue::Scalar{ l != r } };
+			case TokenType::_and:
+				return ConstValue{ ConstValue::Scalar{ static_cast<bool>(l && r) } };
+			default:
+				return std::nullopt;
+			}
+		}
+	}, lPromoted, rPromoted);
+}
 
 std::optional<ConstValue> ConstantFolder::Fold(NodeExpr* expr, bool optimize, ExprContext ctx) {
 	if (!expr) return std::nullopt;
@@ -23,12 +297,12 @@ std::optional<ConstValue> ConstantFolder::Fold(NodeExpr* expr, bool optimize, Ex
 		}
 		if constexpr (std::is_same_v<T, NodeExprBinary> || std::is_same_v<T, NodeExprCompare>)
 		{
-			auto lhsVal = ASTEvaluator::EvaluateExpr(node.left, constants, ctx);
-			auto rhsVal = ASTEvaluator::EvaluateExpr(node.right, constants, ctx);
+			auto lhsVal = EvaluateExpr(node.left, ctx);
+			auto rhsVal = EvaluateExpr(node.right, ctx);
 
 			if (!lhsVal && !rhsVal) return std::nullopt;
 
-			(!lhsVal && rhsVal) ? node.right = ToNodeExpr(*rhsVal) : node.left = ToNodeExpr(*lhsVal);
+			(!lhsVal && rhsVal) ? node.right = ToNodeExpr(*rhsVal, node.right->type) : node.left = ToNodeExpr(*lhsVal, node.left->type);
 
 		}
 		else if constexpr (std::is_same_v<T, NodeExprInitList>) {
@@ -38,7 +312,7 @@ std::optional<ConstValue> ConstantFolder::Fold(NodeExpr* expr, bool optimize, Ex
 			{
 				if (auto value = Fold(node.values[i]))
 				{
-					node.values[i] = ToNodeExpr(*value);
+					node.values[i] = ToNodeExpr(*value, node.values[i]->type);
 					arrayVal.push_back(*value);
 				}
 				else { canFold = false; }
@@ -50,12 +324,12 @@ std::optional<ConstValue> ConstantFolder::Fold(NodeExpr* expr, bool optimize, Ex
 		}
 		else if constexpr (std::is_same_v<T, NodeExprAssignment>) {
 			if (auto value = Fold(node.expr)) {
-				node.expr = ToNodeExpr(*value);
+				node.expr = ToNodeExpr(*value, expr->type);
 			}
 
 			return std::nullopt;
 		}
-		if (auto evalResult = ASTEvaluator::EvaluateExpr(expr, constants, ctx)) {
+		if (auto evalResult = EvaluateExpr(expr, ctx)) {
 
 			return evalResult;
 		}
@@ -83,7 +357,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 
 			if (value && value->is_scalar())
 			{
-				var.initializer = analyzer->ToNodeExpr(*value);
+				var.initializer = analyzer->ToNodeExpr(*value, var.initializer->type);
 			}
 			if (!baseType.mod.is_const || var.symbol->isAddressTaken) { return NodeStatement{ var }; }
 			if (!var.initializer) {
@@ -201,7 +475,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 
 			if (auto value = analyzer->Fold(stat.expr, optimize))
 			{
-				stat.expr = analyzer->ToNodeExpr(*value);
+				stat.expr = analyzer->ToNodeExpr(*value, stat.expr->type);
 			}
 			return NodeStatement{ stat };
 		}
@@ -210,7 +484,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 
 			if (auto value = analyzer->Fold(_ret.expr, optimize))
 			{
-				_ret.expr = analyzer->ToNodeExpr(*value);
+				_ret.expr = analyzer->ToNodeExpr(*value, _ret.retType);
 			}
 			return NodeStatement{ _ret };
 		}
@@ -219,7 +493,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 			if (auto value = analyzer->Fold(assign.expr, optimize)) {
 				if (value->is_scalar())
 				{
-					assign.expr = analyzer->ToNodeExpr(*value);
+					assign.expr = analyzer->ToNodeExpr(*value, assign.target->type);
 				}
 			}
 			return NodeStatement{ assign };
@@ -227,7 +501,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 
 		std::optional<NodeStatement> operator()(NodeStamentSwitch& _switch) {
 			if (auto value = analyzer->Fold(_switch.condition, true, ExprContext::LValue)) {
-				_switch.condition = analyzer->ToNodeExpr(*value);
+				_switch.condition = analyzer->ToNodeExpr(*value, _switch.condition->type);
 			}
 
 			std::unordered_set<int64_t> seenCases;
@@ -236,7 +510,7 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 
 				if (_case.integerExpr) {
 					if (auto value = analyzer->Fold(_case.integerExpr)) {
-						_case.integerExpr = analyzer->ToNodeExpr(*value);
+						_case.integerExpr = analyzer->ToNodeExpr(*value, _case.integerExpr->type);
 
 						assert(value->is_scalar() && "Value is not scalar");
 						auto [it, inserted] = std::visit([&seenCases](auto& val) { return seenCases.insert(val); }, value->get_scalar());
@@ -268,31 +542,27 @@ std::optional<NodeStatement> ConstantFolder::AnalyzeStatement(NodeStatement& sta
 	return std::visit(visitor, statement.stat);
 }
 
-void ConstantFolder::AnalyzeBlock(NodeBlock& block, bool optimize)
-{
-	std::vector<NodeStatement*> newStatements;
-	newStatements.reserve(block.statements.size());
+void ConstantFolder::AnalyzeBlock(NodeBlock& block, bool optimize) {
+	for (auto& entry : block.statements) {
+		auto* stmtPtr = std::get_if<NodeStatement*>(&entry);
+		if (!stmtPtr || !*stmtPtr) continue;
 
-	for (NodeStatement* stat : block.statements) {
-		if (!stat) continue;
-
-		auto updatedStat = AnalyzeStatement(*stat, optimize);
-
-		if (updatedStat) {
-			*stat = std::move(*updatedStat);
-			newStatements.push_back(stat);
-
+		std::optional<NodeStatement> updated = AnalyzeStatement(**stmtPtr, optimize);
+		if (!updated) {
+			*stmtPtr = nullptr;
+		}
+		else
+		{
+			**stmtPtr = std::move(*updated);
 		}
 	}
-
-	block.statements = std::move(newStatements);
 }
 
 void ConstantFolder::AnalyzeFunction(NodeFunction& func, bool optimize)
 {
 
 	if (!func.parameters.empty()) {
-		return;
+		//return;
 	}
 	EnterScope();
 	AnalyzeBlock(func.body.value(), optimize);
@@ -312,7 +582,7 @@ void ConstantFolder::AnalyzeProg(NodeProg& prog, bool optimize)
 			}
 			else if constexpr (std::is_same_v<T, NodeStatementVar>) {
 				if (node->initializer) {
-					auto evaluated = ASTEvaluator::EvaluateExpr(node->initializer, constants);
+					auto evaluated = EvaluateExpr(node->initializer);
 
 					if (!evaluated) {
 						ReportError("Error: Global variable '" + node->name
@@ -341,15 +611,60 @@ void ConstantFolder::EnterScope() { constants.emplace_back(); }
 
 void ConstantFolder::ExitScope() { constants.pop_back(); }
 
-NodeExpr* ConstantFolder::ToNodeExpr(const ConstValue& value)
+NodeExpr* ConstantFolder::ToNodeExpr(ConstValue& value, const QualifiedType& type)
 {
-
-	if (!value.is_scalar()) {
-		ReportError("ICE: Cannot convert ConstValue to NodeExpr");
+	if (value.is_scalar()) {
+		return std::visit([&](auto&& val) -> NodeExpr* {
+			return _allocator->new_object<NodeExpr>(NodeExprLiteral{ val }, type);
+			}, value.get_scalar());
 	}
-	return std::visit([this](auto&& val) -> NodeExpr* {
-		return _allocator->new_object<NodeExpr>(NodeExprLiteral{ val });
-		}, value.get_scalar());
+
+	
+	auto* arr = value.get_array(); // or value.get_array()
+	if (!arr || !type.base_type) {
+		ReportError("ICE: Cannot convert ConstValue to NodeExpr");
+		return nullptr;
+	}
+
+	NodeExprInitList initList;
+	initList.values.reserve(arr->size());
+
+	// Struct initializer list: map each slot to its corresponding StructField type
+	if (TypeInfo::IsStruct(type)) {
+		const NodeStruct* structDecl = type.base_type->struct_decl;
+		if (!structDecl || structDecl->fields.size() != arr->size()) {
+			ReportError("ICE: Struct ConstArray size mismatch during ToNodeExpr");
+			return nullptr;
+		}
+
+		for (size_t i = 0; i < arr->size(); ++i) {
+			const QualifiedType& fieldType = structDecl->fields[i].type;
+			NodeExpr* elemExpr = ToNodeExpr((*arr)[i], fieldType);
+			if (!elemExpr) {
+				return nullptr;
+			}
+			initList.values.push_back(elemExpr);
+		}
+
+		return _allocator->new_object<NodeExpr>(std::move(initList), type);
+	}
+
+	// Array initializer list: all slots share the element type
+	if (TypeInfo::IsArray(type)) {
+		const QualifiedType& elemType = type.base_type->element;
+		for (ConstValue& elem : *arr) {
+			NodeExpr* elemExpr = ToNodeExpr(elem, elemType);
+			if (!elemExpr) {
+				return nullptr;
+			}
+			initList.values.push_back(elemExpr);
+		}
+
+		return _allocator->new_object<NodeExpr>(std::move(initList), type);
+	}
+
+	ReportError("ICE: Unexpected aggregate ConstValue for non-aggregate type");
+	return nullptr;
 }
 
 ConstValue* ConstantFolder::GetVariable(const size_t ID)

@@ -2,7 +2,11 @@
 #include "ASTTypes.h"
 #include <unordered_map>
 #include <memory_resource>
-#include "ASTEvaluator.h"
+
+struct Scope
+{
+	std::unordered_map<size_t, ConstValue> variable;
+};
 
 
 
@@ -20,6 +24,9 @@ public:
 
 private:
 	std::optional<ConstValue> Fold(NodeExpr* expr, bool optimize = true, ExprContext ctx = ExprContext::RValue);
+	std::optional<ConstValue> EvaluateExpr(const NodeExpr* expr, ExprContext ctx = ExprContext::RValue);
+	std::optional<ConstValue> EvaluateBinOp(TokenType op, const NodeExpr* lhsExpr, const NodeExpr* rhsExpr,
+		const std::shared_ptr<Type>& commonType);
 	std::optional<NodeStatement> AnalyzeStatement(NodeStatement& statement, bool optimize);
 
 
@@ -32,7 +39,7 @@ private:
 	void EnterScope();
 	void ExitScope();
 
-	NodeExpr* ToNodeExpr(const ConstValue& value);
+	NodeExpr* ToNodeExpr(ConstValue& value, const QualifiedType& type);
 	
 	ConstValue* GetVariable(const size_t ID);
 

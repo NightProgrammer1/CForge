@@ -21,7 +21,7 @@ public:
             }
             return content.at(_currentIndex + i);
             };
-        auto GetChar = [&content, &_currentIndex]() {
+        auto GetChar = [&content, &_currentIndex]()  {
             return content.at(_currentIndex++);
             };
 
@@ -40,11 +40,11 @@ public:
                 }
 				auto it = Tokenizer::keywords.find(identifier);
 				if (it != Tokenizer::keywords.end()) {
-					tokens.push_back({ it->second, identifier, lineCount });
+					tokens.emplace_back(it->second, identifier, lineCount);
 				}
 				else {
 					// It's a regular user-defined identifier (variable/function name)
-					tokens.push_back({ TokenType::_identifier, identifier, lineCount });
+					tokens.emplace_back(TokenType::_identifier, identifier, lineCount);
 				}
             }
 
@@ -61,8 +61,8 @@ public:
                     }
 
                 }
-                if (floatNum) { tokens.push_back({ TokenType::float_literal, number, lineCount }); continue; }
-                tokens.push_back({  TokenType::int_literal, number, lineCount });
+                if (floatNum) { tokens.emplace_back(TokenType::float_literal, number, lineCount); continue; }
+                tokens.emplace_back(TokenType::int_literal, number, lineCount);
             }
 
             else if (c == '\n')
@@ -77,37 +77,42 @@ public:
             }
             else if (c == ';')
             {
-                tokens.push_back({  TokenType::semicolon, ";", lineCount });
+                tokens.emplace_back(TokenType::semicolon, ";", lineCount);
                 _currentIndex++;
 
             }
             else if (c == ',')
             {
-                tokens.push_back({  TokenType::comma, ",", lineCount, });
+                tokens.emplace_back(TokenType::comma, ",", lineCount);
+                _currentIndex++;
+            }
+            else if (c == '.')
+            {
+                tokens.emplace_back(TokenType::dot, ".", lineCount);
                 _currentIndex++;
             }
             else if (c == '(')
             {
-                tokens.push_back({ TokenType::open_paren, "(", lineCount });
+                tokens.emplace_back(TokenType::open_paren, "(", lineCount);
                 _currentIndex++;
                 continue;
 
             }
             else if (c == ')')
             {
-                tokens.push_back({  TokenType::close_paren, ")", lineCount });
+                tokens.emplace_back(TokenType::close_paren, ")", lineCount);
                 _currentIndex++;
                 continue;
             }
             else if (c == '[')
             {
-                tokens.push_back({ TokenType::open_bracket, "[", lineCount });
+                tokens.emplace_back(TokenType::open_bracket, "[", lineCount);
                 _currentIndex++;
                 continue;
             }
             else if (c == ']')
             {
-                tokens.push_back({ TokenType::close_bracket, "]", lineCount });
+                tokens.emplace_back(TokenType::close_bracket, "]", lineCount);
                 _currentIndex++;
                 continue;
             }
@@ -116,11 +121,11 @@ public:
                 _currentIndex++;
                 if(PeekChar().has_value() && PeekChar().value() == '=')
                 { 
-                    tokens.push_back({ TokenType::equal_equal, "==", lineCount });
+                    tokens.emplace_back(TokenType::equal_equal, "==", lineCount);
                     _currentIndex++;
                     continue;
                 }
-                else { tokens.push_back({ TokenType::equal, "=" , lineCount}); }
+                else { tokens.emplace_back(TokenType::equal, "=", lineCount); }
             }
 
             else if (c == '+')
@@ -128,18 +133,18 @@ public:
 				_currentIndex++;
 				if (PeekChar().has_value() && PeekChar().value() == '+')
 				{
-					tokens.push_back({ TokenType::increment, "++", lineCount});
+					tokens.emplace_back(TokenType::increment, "++", lineCount);
 					_currentIndex++;
 					continue;
-                }
-                else if (PeekChar().has_value() && PeekChar().value() == '=')
-                {
-                    tokens.push_back({ TokenType::plus_equal, "+=", lineCount });
+				}
+				else if (PeekChar().has_value() && PeekChar().value() == '=')
+				{
+					tokens.emplace_back(TokenType::plus_equal, "+=", lineCount);
                     _currentIndex++;
                 }
                 else
                 {
-                    tokens.push_back({  TokenType::plus, "+", lineCount });
+                    tokens.emplace_back(TokenType::plus, "+", lineCount);
                 }
             }
             else if (c == '*')
@@ -148,12 +153,12 @@ public:
 
                 if (PeekChar().has_value() && PeekChar().value() == '=')
                 {
-                    tokens.push_back({ TokenType::star_equal, "*=", lineCount });
+                    tokens.emplace_back(TokenType::star_equal, "*=", lineCount);
                     _currentIndex++;
                     continue;
                 }
                 else {
-                    tokens.push_back({ TokenType::star, "*", lineCount });
+                    tokens.emplace_back(TokenType::star, "*", lineCount);
                 }
             }
             else if (c == '/')
@@ -162,7 +167,7 @@ public:
 
                 if (PeekChar() && PeekChar().value() == '=')
                 {
-                    tokens.push_back({ TokenType::div_equal, "/=", lineCount });
+                    tokens.emplace_back(TokenType::div_equal, "/=", lineCount);
                     _currentIndex++;
                     continue;
                 }
@@ -180,39 +185,45 @@ public:
 
                     continue;
                 }
-                tokens.push_back({ TokenType::div, "/", lineCount });
+                tokens.emplace_back(TokenType::div, "/", lineCount);
             }
             else if (c == '-')
             {
                 _currentIndex++;
 
+                if (PeekChar().has_value() && PeekChar().value() == '>')
+                {
+                    tokens.emplace_back(TokenType::arrow, "->", lineCount);
+                    _currentIndex++;
+                    continue;
+                }
                 if (PeekChar().has_value() && PeekChar().value() == '=')
                 {
-                    tokens.push_back({ TokenType::sub_equal, "-=", lineCount });
+                    tokens.emplace_back(TokenType::sub_equal, "-=", lineCount);
                     _currentIndex++;
                     continue;
                 }
                 if (PeekChar().has_value() && PeekChar().value() == '-')
                 {
-                    tokens.push_back({ TokenType::decrease, "--", lineCount });
+                    tokens.emplace_back(TokenType::decrease, "--", lineCount );
                     _currentIndex++;
                     continue;
                 }
                 
-                tokens.push_back({ TokenType::sub, "-", lineCount });
+                tokens.emplace_back(TokenType::sub, "-", lineCount );
             }
             else if (c == '{')
             {
-                tokens.push_back({  TokenType::open_brace, "{", lineCount });
+                tokens.emplace_back(TokenType::open_brace, "{", lineCount);
                 _currentIndex++;
             }
             else if (c == '}')
             {
-                tokens.push_back({  TokenType::close_brace, "}", lineCount });
+                tokens.emplace_back(TokenType::close_brace, "}", lineCount );
                 _currentIndex++;
             }
             else if (c == ':') {
-                tokens.push_back({ TokenType::colon, ":", lineCount });
+                tokens.emplace_back(TokenType::colon, ":", lineCount );
                 _currentIndex++;
             }
             else if (c == '<')
@@ -220,13 +231,13 @@ public:
                 _currentIndex++;
                 if (PeekChar().has_value() && PeekChar().value() == '=')
                 {
-                    tokens.push_back({ TokenType::less_equal, "<=", lineCount });
+                    tokens.emplace_back(TokenType::less_equal,  "<=", lineCount);
                     _currentIndex++;
                     continue;
                 }
                 else
                 {
-                    tokens.push_back({ TokenType::less, "<", lineCount });
+                    tokens.emplace_back(TokenType::less, "<", lineCount);
                 }
             }
             else if (c == '>')
@@ -234,18 +245,18 @@ public:
                 _currentIndex++;
                 if (PeekChar().has_value() && PeekChar().value() == '=')
                 {
-                    tokens.push_back({ TokenType::greater_equal, ">=", lineCount });
+                    tokens.emplace_back(TokenType::greater_equal, ">=", lineCount);
                     _currentIndex++;
                     continue;
                 }
-                tokens.push_back({ TokenType::greater, ">" , lineCount });
+                tokens.emplace_back(TokenType::greater, ">", lineCount);
             }
             else if (c == '|')
             {
                 _currentIndex++;
                 if (PeekChar().has_value() && PeekChar().value() == '|') {
                     _currentIndex++;
-                    tokens.push_back({TokenType::_or, "||" });
+                    tokens.emplace_back(TokenType::_or, "||", 0);
                 }
             }
             else if (c == '&')
@@ -253,11 +264,11 @@ public:
                 _currentIndex++;
                 if (PeekChar().has_value() && PeekChar().value() == '&') {
                     _currentIndex++;
-                    tokens.push_back({ TokenType::_and, "&&" });
+                    tokens.emplace_back(TokenType::_and, "&&", 0);
                 }
                 else
                 {
-                    tokens.push_back({ TokenType::ampersand, "&" });
+                    tokens.emplace_back(TokenType::ampersand, "&", 0);
 
                 }
              }
@@ -266,14 +277,14 @@ public:
                 _currentIndex++;
                 if (PeekChar().has_value() && PeekChar().value() == '=')
                 {
-                    tokens.push_back({ TokenType::not_equal, "!=", lineCount });
+                    tokens.emplace_back(TokenType::not_equal, "!=", lineCount);
                     _currentIndex++;
                     continue;
                 }
-                else { tokens.push_back({ TokenType::_not, "!" , lineCount }); }
+                else { tokens.emplace_back(TokenType::_not, "!", lineCount); }
             }
             else if (c == '?') {
-                tokens.push_back({ TokenType::question_mark, "?", lineCount });
+                tokens.emplace_back(TokenType::question_mark, "?", lineCount);
                 _currentIndex++;
             }
             else
@@ -326,6 +337,10 @@ public:
 		case TokenType::_or: return "||";
 		case TokenType::_and: return "&&";
         case TokenType::_not: return "!";
+        case TokenType::open_brace:return "{";
+        case TokenType::close_brace:return "}";
+        case TokenType::_sizeof: return "sizeof";
+
 		default:
 			return "unknown";
 		}
@@ -363,7 +378,8 @@ public:
     { "case", TokenType::_case },
     { "default", TokenType::_default },
     {"typedef", TokenType::_typedef},
-    {"sizeof", TokenType::_sizeof}
+    {"sizeof", TokenType::_sizeof},
+	{"struct", TokenType::_struct }
 
 	};
 };

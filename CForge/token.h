@@ -87,7 +87,10 @@ enum class TokenType
     _default,
 
     _typedef,
-    _sizeof
+    _sizeof,
+    _struct,
+    dot,
+    arrow
 
 };
 

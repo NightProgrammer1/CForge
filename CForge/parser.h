@@ -38,7 +38,7 @@ private:
     NodeExpr* ParseExpression();
 
     NodeBlock ParseBlock();
-
+    NodeStruct ParseStruct();
     std::vector<NodeStatement*> ParseStat();
    
     NodeStatement* ParseAssignmentOrExprStatement();
@@ -60,17 +60,28 @@ private:
 
 	bool IsTypeSpecifier(std::optional<Token> tok);
     // Verify if we have a function declaration
-    bool IsFunctionDeclaration();
+    bool IsFunctionDeclaration() const;
+    bool IsStructDeclOrDef() const;
     bool Advance();
     //Try matching a specific token returns true if matches and advances the index
     bool Match(TokenType type, int peak = 0);
     //Try matching a specific token returns true if matches 
-    bool TryMatch(TokenType type, int peak = 0);
+    bool Check(TokenType type, int peak = 0);
     //If matches, consume
     std::optional<Token> TryConsume(TokenType type);
-    std::optional<Token> PeekToken(int i = 0) const;
+    std::optional<Token> PeekToken(size_t i = 0) const;
     std::optional<Token> Expect(TokenType type);
     Token GetToken();
+
+    template <typename T, typename... Tokens>
+    void SynchronizeTo(T first, Tokens... others) {
+        while (auto c = PeekToken()) {
+            if (c->type == first || ((c->type == others) || ...)) {
+                break;
+            }
+            Advance();
+        }
+    }
     void EnterScope() {
         typedefScopes.emplace_back();
     }
@@ -81,6 +92,8 @@ private:
         }
     }
 
+
+    NodeStatementVar* CreateVariableDecl(const QualifiedType& type, const Declarator& decl, const std::string& name, NodeExpr* init);
     void RegisterTypedef(const std::string& name, const QualifiedType& type) {
         if (typedefScopes.empty()) {
             typedefScopes.emplace_back();

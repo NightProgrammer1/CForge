@@ -308,6 +308,7 @@ namespace Memory
 		return accessSize;
 	}
 
+
 }
 namespace std
 {

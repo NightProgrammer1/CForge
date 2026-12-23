@@ -16,6 +16,7 @@ public:
 		TACProgram tacProgram;
 		
 		tacProgram.globals = std::move(ir.globals);
+		tac.instructions.clear();
 		for (const auto& function : ir.functions)
 		{
 			for (auto stat : function.statements) {
@@ -64,22 +65,26 @@ private:
 		std::string labelEnd = GetFreshLabel("L_or_end_");
 
 		auto leftVal = LowerExpr(left);
-		Emit(TACCJump{ leftVal, labelEvalRight });
+		auto leftRelOp = RelationalOp::NotEqual;
 
-		Emit(TACMove{ temp, MakeConst(1) });
-		Emit(TACJump{ labelEnd });
+		if (auto binop = std::get_if<IRExprBinop>(&left->expr))
+		{
+			if (binop->IsRelational()) {
+				leftRelOp = Invert(binop->GetRelationalOp());
+			}
+		}
+		Emit(TACJump{ labelEnd,  leftRelOp });
 
-		Emit(TACLabel{ labelEvalRight });
 		auto rightVal = LowerExpr(right);
+		auto rightRelOp = RelationalOp::NotEqual;
 
-		Emit(TACCJump{ rightVal, labelBothFalse });
-
-		Emit(TACMove{ temp, MakeConst(1) });
-		Emit(TACJump{ labelEnd });
-
-		Emit(TACLabel{ labelBothFalse });
-		Emit(TACMove{ temp, MakeConst(0) });
-
+		if (auto binop = std::get_if<IRExprBinop>(&right->expr))
+		{
+			if (binop->IsRelational()) {
+				rightRelOp = Invert(binop->GetRelationalOp());
+			}
+		}
+		Emit(TACJump{ labelEnd, rightRelOp });
 		Emit(TACLabel{ labelEnd });
 		return temp;
 	}
@@ -240,25 +245,12 @@ private:
 				}
 				else if (auto mem = std::get_if<IRExprMem>(&move.dst->expr))
 				{
-					auto address = tacLowering->LowerExpr(mem->address);
+					//auto address = tacLowering->LowerExpr(mem->address);
+					auto loweredMem = tacLowering->LowerExpr(move.dst);
 					tacLowering->Emit(
-						TACMoveMem{ address, src }
+						TACMoveMem{ loweredMem, src }
 					);
-					return;
-					if (auto stackObj = std::get_if<IRExprStackObject>(&mem->address->expr))
-					{
-
-						auto temp = tacLowering->_allocator.new_object<IRExpr>(IRExprTemp{ Register::VReg{ ValueID::Create() } }, move.dst->type);
-						tacLowering->Emit(
-							TACLoad{ temp, address }
-						);
-						tacLowering->Emit(
-							TACMoveMem{ temp, src }
-						);
-					}
-					else {
-						
-					}
+					
 				}
 				else
 				{
@@ -276,13 +268,13 @@ private:
 			void operator()(IRStatementJump& jump)
 			{
 
-				tacLowering->Emit(TACJump{jump.label});
+				tacLowering->Emit(TACJump{jump.label, jump.relOpcode});
 
 			}
 			void operator()(IRRelationalCJump& jump)
 			{
 				tacLowering->Emit(TACRelationalCJump{
-							Invert(jump.op),
+							jump.op,
 							jump.left,
 							jump.right,
 							jump.labelFalse
@@ -290,8 +282,10 @@ private:
 
 			}
 			void operator()(IRStatementCast& cast) {
+				auto loweredSrc = tacLowering->LowerExpr(cast.src);
+				auto loweredDst = tacLowering->LowerExpr(cast.dst);
 				tacLowering->Emit(
-					TACMove{ cast.dst, cast.src }
+					TACMove{ loweredDst, loweredSrc }
 				);
 			}
 			

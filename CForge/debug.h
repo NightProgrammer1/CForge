@@ -105,7 +105,15 @@ void PrintNode(const NodeExpr* expr, const std::string& prefix, bool is_last) {
             std::string next_prefix = prefix + (is_last ? "     " : "│    ");
             PrintNode(unary.expr, next_prefix, true);
         }
+		
 
+    	void operator()(const NodeMemberAccess& access) const {
+			std::string text = fmt::format("{}UnaryExpr{} ({}{}{}){}", COL_EXPR, COL_RESET, COL_OP, ".", COL_RESET, type_suffix);
+			PrintBranch(prefix, is_last, text);
+
+			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
+			PrintNode(access.base, next_prefix, true);
+		}
 		void operator()(const NodeExprTernary& tenary) {
 			std::string text = fmt::format("{}TenaryExpr{}{}", COL_EXPR, COL_RESET, type_suffix);
 			PrintBranch(prefix, is_last, text);
@@ -172,106 +180,112 @@ void PrintFunction(const NodeFunction& func, bool is_last_func)
 	for (size_t j = 0; j < statements.size(); ++j) {
 		bool is_last_stmt = (j == statements.size() - 1);
 
-		struct StmtVisitor {
-			std::string prefix;
-			bool is_last;
+		if (auto stat = std::get_if<NodeStatement*>(&statements[j])) {
+			struct StmtVisitor {
+				std::string prefix;
+				bool is_last;
 
-			void operator()(const NodeStatementExit&) const {
-				PrintBranch(prefix, is_last, fmt::format("{}StatementExit{}", COL_STMT, COL_RESET));
-			}
-			void operator()(const NodeStatementVar& var) const {
-				std::string type_str = "";
-				std::string size_str = "";
+				void operator()(const NodeStatementExit&) const {
+					PrintBranch(prefix, is_last, fmt::format("{}StatementExit{}", COL_STMT, COL_RESET));
+				}
+				void operator()(const NodeStatementVar& var) const {
+					std::string type_str = "";
+					std::string size_str = "";
 
-				if (var.type) {
-					type_str = fmt::format(" elem: {}{}{}", COL_TYPE, var.type.ToString(), COL_RESET);
+					if (var.type) {
+						type_str = fmt::format(" elem: {}{}{}", COL_TYPE, var.type.ToString(), COL_RESET);
 
-					auto baseType = TypeInfo::GetBaseType(var.type);
-					if (baseType && baseType.Size() > 0) {
-						size_str = fmt::format(" size: {}{}{}", COL_LIT, var.type.Size(), COL_RESET);
+						auto baseType = TypeInfo::GetBaseType(var.type);
+						if (baseType && baseType.Size() > 0) {
+							size_str = fmt::format(" size: {}{}{}", COL_LIT, var.type.Size(), COL_RESET);
+						}
+					}
+
+					// Dynamically label as array or scalar variable
+					std::string label = TypeInfo::IsArray(var.type) ? "StatementArray" : "StatementVar";
+
+					std::string text = fmt::format("{}{}{}: {}{}{}{}{}",
+						COL_STMT, label, COL_RESET,
+						COL_LIT, var.name, COL_RESET,
+						type_str, size_str);
+
+					PrintBranch(prefix, is_last, text);
+
+					if (var.initializer) {
+						std::string next_prefix = prefix + (is_last ? "     " : "│    ");
+						PrintNode(var.initializer, next_prefix, true);
 					}
 				}
+				void operator()(const NodeBlock& block) const {
+					PrintBranch(prefix, is_last, fmt::format("{}CompoundStmt{}", COL_STMT, COL_RESET));
+					for (size_t k = 0; k < block.statements.size(); ++k) {
+						std::string next_prefix = prefix + (is_last ? "     " : "│    ");
 
-				// Dynamically label as array or scalar variable
-				std::string label = TypeInfo::IsArray(var.type) ? "StatementArray" : "StatementVar";
+						if (auto stat = std::get_if<NodeStatement*>(&block.statements[k])) {
+							if (!*stat) continue;
 
-				std::string text = fmt::format("{}{}{}: {}{}{}{}{}",
-					COL_STMT, label, COL_RESET,
-					COL_LIT, var.name, COL_RESET,
-					type_str, size_str);
-
-				PrintBranch(prefix, is_last, text);
-
-				if (var.initializer) {
+							std::visit(StmtVisitor{ next_prefix, k == block.statements.size() - 1 }, (*stat)->stat);
+						}
+					}
+				}
+				void operator()(const NodeStatementIf& _if) const {
+					PrintBranch(prefix, is_last, fmt::format("{}IfStmt{}", COL_STMT, COL_RESET));
 					std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-					PrintNode(var.initializer, next_prefix, true);
+
+					// Print condition first
+					PrintNode(_if.condition, next_prefix, _if.thenBody == nullptr && _if.elseBody == nullptr);
+
+					if (_if.thenBody) {
+						std::visit(StmtVisitor{ next_prefix, _if.elseBody == nullptr }, _if.thenBody->stat);
+					}
+					if (_if.elseBody) {
+						std::visit(StmtVisitor{ next_prefix, true }, _if.elseBody->stat);
+					}
 				}
-			}
-			void operator()(const NodeBlock& block) const {
-				PrintBranch(prefix, is_last, fmt::format("{}CompoundStmt{}", COL_STMT, COL_RESET));
-				for (size_t k = 0; k < block.statements.size(); ++k) {
+				void operator()(const NodeStatementWhile& _while) const {
+					PrintBranch(prefix, is_last, fmt::format("{}WhileStmt{}", COL_STMT, COL_RESET));
 					std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-					std::visit(StmtVisitor{ next_prefix, k == block.statements.size() - 1 }, block.statements[k]->stat);
-				}
-			}
-			void operator()(const NodeStatementIf& _if) const {
-				PrintBranch(prefix, is_last, fmt::format("{}IfStmt{}", COL_STMT, COL_RESET));
-				std::string next_prefix = prefix + (is_last ? "     " : "│    ");
 
-				// Print condition first
-				PrintNode(_if.condition, next_prefix, _if.thenBody == nullptr && _if.elseBody == nullptr);
+					PrintNode(_while.condition, next_prefix, false);
 
-				if (_if.thenBody) {
-					std::visit(StmtVisitor{ next_prefix, _if.elseBody == nullptr }, _if.thenBody->stat);
+					if (_while.body) {
+						std::visit(StmtVisitor{ next_prefix, _while.update == nullptr }, _while.body->stat);
+					}
+					if (_while.update) {
+						PrintNode(_while.update, next_prefix, true);
+					}
 				}
-				if (_if.elseBody) {
-					std::visit(StmtVisitor{ next_prefix, true }, _if.elseBody->stat);
+				void operator()(const NodeStatementBreak&) const {
+					PrintBranch(prefix, is_last, fmt::format("{}StatementBreak{}", COL_STMT, COL_RESET));
 				}
-			}
-			void operator()(const NodeStatementWhile& _while) const {
-				PrintBranch(prefix, is_last, fmt::format("{}WhileStmt{}", COL_STMT, COL_RESET));
-				std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-
-				PrintNode(_while.condition, next_prefix, false);
-
-				if (_while.body) {
-					std::visit(StmtVisitor{ next_prefix, _while.update == nullptr }, _while.body->stat);
+				void operator()(const NodeStatementContinue&) const {
+					PrintBranch(prefix, is_last, fmt::format("{}StatementContinue{}", COL_STMT, COL_RESET));
 				}
-				if (_while.update) {
-					PrintNode(_while.update, next_prefix, true);
-				}
-			}
-			void operator()(const NodeStatementBreak&) const {
-				PrintBranch(prefix, is_last, fmt::format("{}StatementBreak{}", COL_STMT, COL_RESET));
-			}
-			void operator()(const NodeStatementContinue&) const {
-				PrintBranch(prefix, is_last, fmt::format("{}StatementContinue{}", COL_STMT, COL_RESET));
-			}
-			void operator()(const NodeStatementExpr& expr) const {
-				PrintBranch(prefix, is_last, fmt::format("{}StatementExpr{}", COL_STMT, COL_RESET));
-				std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-				PrintNode(expr.expr, next_prefix, true);
-			}
-			void operator()(const NodeStatementReturn& ret) const {
-				PrintBranch(prefix, is_last, fmt::format("{}ReturnStmt{}", COL_STMT, COL_RESET));
-				if (ret.expr) {
+				void operator()(const NodeStatementExpr& expr) const {
+					PrintBranch(prefix, is_last, fmt::format("{}StatementExpr{}", COL_STMT, COL_RESET));
 					std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-					PrintNode(ret.expr, next_prefix, true);
+					PrintNode(expr.expr, next_prefix, true);
 				}
-			}
-			void operator()(const NodeStatementAssignment& assign) const {
-				PrintBranch(prefix, is_last, fmt::format("{}StatementAssignment{}", COL_STMT, COL_RESET));
-				std::string next_prefix = prefix + (is_last ? "     " : "│    ");
+				void operator()(const NodeStatementReturn& ret) const {
+					PrintBranch(prefix, is_last, fmt::format("{}ReturnStmt{}", COL_STMT, COL_RESET));
+					if (ret.expr) {
+						std::string next_prefix = prefix + (is_last ? "     " : "│    ");
+						PrintNode(ret.expr, next_prefix, true);
+					}
+				}
+				void operator()(const NodeStatementAssignment& assign) const {
+					PrintBranch(prefix, is_last, fmt::format("{}StatementAssignment{}", COL_STMT, COL_RESET));
+					std::string next_prefix = prefix + (is_last ? "     " : "│    ");
 
-				PrintNode(assign.target, next_prefix, false);
-				PrintNode(assign.expr, next_prefix, true);
-			}
-			void operator()(const NodeStamentSwitch& _switch) const {
-				
-			}
-		} stmt_visitor{ func_prefix, is_last_stmt };
+					PrintNode(assign.target, next_prefix, false);
+					PrintNode(assign.expr, next_prefix, true);
+				}
+				void operator()(const NodeStamentSwitch& _switch) const {
 
-		std::visit(stmt_visitor, statements[j]->stat);
+				}
+			} stmt_visitor{ func_prefix, is_last_stmt };
+			std::visit(stmt_visitor, (*stat)->stat);
+		}
 	}
 }
 
@@ -870,6 +884,7 @@ std::string DumpCFGBody(const CFG& cfg, const std::string& prefix) {
 	// 1. Emit basic blocks as nodes (prefix IDs so functions never collide)
 	for (size_t i = 0; i < cfg.blocks.size(); ++i) {
 		const auto& block = cfg.blocks[i];
+		if (block.ins.empty()) continue;
 		std::string safeLabel = EscapeDot(block.label);
 		std::string nodeId = prefix + "_BB" + std::to_string(i);
 
