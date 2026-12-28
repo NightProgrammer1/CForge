@@ -18,6 +18,47 @@ public:
         }
     }
 private:
+
+    bool ReferencesRegOrSlot(const MachineOperand& op, const MachineOperand& target)
+    {
+        if (op.kind == target.kind) {
+            if (auto* p1 = std::get_if<PhysicalRegOperand>(&op.operand)) {
+                if (auto* p2 = std::get_if<PhysicalRegOperand>(&target.operand)) {
+                    return p1->reg == p2->reg;
+                }
+            }
+            if (auto* v1 = std::get_if<VRegOperand>(&op.operand)) {
+                if (auto* v2 = std::get_if<VRegOperand>(&target.operand)) {
+                    return v1->vreg == v2->vreg;
+                }
+            }
+            if (auto* s1 = std::get_if<StackSlotOperand>(&op.operand)) {
+                if (auto* s2 = std::get_if<StackSlotOperand>(&target.operand)) {
+                    return s1->value == s2->value;
+                }
+            }
+        }
+
+        if (auto* mem = std::get_if<MemoryOperand>(&op.operand)) {
+            return mem->address && ReferencesRegOrSlot(*mem->address, target);
+        }
+
+        if (auto* addr = std::get_if<AddressOperand>(&op.operand)) {
+            bool hitAddr = addr->address && ReferencesRegOrSlot(*addr->address, target);
+            bool hitIdx = addr->index && ReferencesRegOrSlot(*addr->index, target);
+            return hitAddr || hitIdx;
+        }
+
+        return false;
+    }
+
+    bool IsMemoryLike(const MachineOperand& op)
+    {
+        return op.kind == MachineOperand::Kind::Memory ||
+            op.kind == MachineOperand::Kind::Address ||
+            op.kind == MachineOperand::Kind::StackSlot;
+    }
+
     std::vector<MachineInstruction> FixMachineInstructions(const std::vector<MachineInstruction>& ins)
     {
         std::vector<MachineInstruction> fixed_stream;
@@ -29,6 +70,8 @@ private:
 
         return fixed_stream;
     }
+
+
     MachineOperand ExtendOperand(
         const MachineOperand& src,
         Memory::OperandSize targetSize,
@@ -54,45 +97,54 @@ private:
         auto& left = newIns.operands[1];
         auto& right = newIns.operands[2];
 
-        MachineOperand scratch = MachineOperand::PhysicalReg(SCRATCH, dst.size);
+        const auto opSize = dst.size;
+        MachineOperand scratch = MachineOperand::PhysicalReg(SCRATCH, Memory::OperandSize::Qword);
+        MachineOperand scratchSized = MachineOperand::PhysicalReg(SCRATCH, opSize);
 
-        bool rightSavedInScratch = false;
-        if (SameOperand(dst, right) && !SameOperand(right, scratch))
-        {
-            Move(scratch, right, dst.size, fixed_stream);
-            right = scratch;
-            rightSavedInScratch = true;
-        }
-
-        MachineOperand extLeft = ExtendOperand(left, dst.size, fixed_stream);
-        if (!SameOperand(dst, extLeft))
-        {
-            if (dst.kind == MachineOperand::Kind::StackSlot &&
-                extLeft.kind == MachineOperand::Kind::StackSlot)
-            {
-                Move(scratch, extLeft, dst.size, fixed_stream);
-                Move(dst, scratch, dst.size, fixed_stream);
+        bool rightMaterialized = false;
+        if (ReferencesRegOrSlot(right, dst)) {
+            MachineOperand extRight = ExtendOperand(right, opSize, fixed_stream);
+            if (ReferencesRegOrSlot(extRight, scratch)) {
+                Move(dst, extRight, opSize, fixed_stream);
+                Move(scratchSized, dst, opSize, fixed_stream);
             }
-            else
-            {
-                Move(dst, extLeft, dst.size, fixed_stream);
+            else {
+                Move(scratchSized, extRight, opSize, fixed_stream);
+            }
+            right = scratchSized;
+            rightMaterialized = true;
+        }
+
+        MachineOperand extLeft = ExtendOperand(left, opSize, fixed_stream);
+        if (!SameOperand(dst, extLeft)) {
+            if (IsMemoryLike(dst) && IsMemoryLike(extLeft)) {
+                Move(scratchSized, extLeft, opSize, fixed_stream);
+                Move(dst, scratchSized, opSize, fixed_stream);
+            }
+            else {
+                Move(dst, extLeft, opSize, fixed_stream);
             }
         }
 
-        if (!rightSavedInScratch)
-        {
-            right = ExtendOperand(right, dst.size, fixed_stream);
+        if (!rightMaterialized) {
+            right = ExtendOperand(right, opSize, fixed_stream);
         }
 
-        if (dst.kind == MachineOperand::Kind::StackSlot &&
-            right.kind == MachineOperand::Kind::StackSlot)
-        {
-            Move(scratch, right, dst.size, fixed_stream);
-            right = scratch;
+        if (IsMemoryLike(dst) && IsMemoryLike(right)) {
+            if (ReferencesRegOrSlot(dst, scratch)) {
+                MachineOperand alt = MachineOperand::PhysicalReg(Register::Reg::RAX, opSize);
+                if (!ReferencesRegOrSlot(dst, alt) && !ReferencesRegOrSlot(right, alt)) {
+                    Move(alt, right, opSize, fixed_stream);
+                    right = alt;
+                }
+            }
+            else {
+                Move(scratchSized, right, opSize, fixed_stream);
+                right = scratchSized;
+            }
         }
 
-        // In two-address form 'newIns' operates on (dst, right)
-        left = right;
+        newIns.operands = { dst, right };
         return newIns;
     }
     void FixInstruction(const MachineInstruction& machIns, std::vector<MachineInstruction>& fixed_stream)
@@ -103,6 +155,8 @@ private:
         {
 		case MachineOpcode::MOV:
 		{
+            fixed_stream.push_back(machIns);
+            break;
 			auto dst = machIns.operands[0];
 			auto src = machIns.operands[1];
 			auto size = dst.size;
@@ -111,7 +165,7 @@ private:
 		}
 		case MachineOpcode::ADD:
         {
-            
+           
             assert(machIns.operands.size() >= 3);
             MachineInstruction newIns = FixBinaryOp(machIns, fixed_stream);
             fixed_stream.push_back(newIns);
@@ -124,6 +178,8 @@ private:
         }
         case MachineOpcode::STORE:
         {
+            fixed_stream.push_back(machIns);
+            break;
             auto dst = machIns.operands[0];
             auto src = machIns.operands[1];
             auto size = dst.size;
@@ -214,7 +270,7 @@ private:
             MachineInstruction newIns(machIns);
             auto& left = newIns.operands[0];
 
-            if (left.kind == MachineOperand::Kind::StackSlot || left.kind == MachineOperand::Kind::Immediate)
+            if (left.kind == MachineOperand::Kind::Memory || left.kind == MachineOperand::Kind::Immediate)
             {
                 Move(MachineOperand::PhysicalReg(SCRATCH, left.size), left, left.size, fixed_stream);
                 left = MachineOperand::PhysicalReg(SCRATCH, left.size);

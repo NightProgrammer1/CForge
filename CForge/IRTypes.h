@@ -203,21 +203,9 @@ constexpr BinaryOp ToBinaryOp(CompoundAssignmentOp op) {
 }
 
 
-
-struct IRExprName
-{
-	std::string name;
-};
-
 struct IRExprTemp
 {
 	Register::VReg virtualRegister;
-};
-
-
-struct IRExprStackObject
-{
-	Register::StackObject id;
 };
 
 struct IRExprBinop {
@@ -246,28 +234,26 @@ struct IRExprBinop {
 	}
 };
 
+
+struct IRAddress {
+	std::variant<Register::VReg, Register::StackObject, std::string> addr;// either vreg, stackObject or global
+};
 struct IRExprMem
 {
-	IRExpr* address;
-};
 
-//Dereference an address(x = *p)
-struct IRExprDereference
-{
-	IRExpr* address;
-
+	IRExpr* address = nullptr; // Address struct
+	IRExpr* index = nullptr;
+	uint8_t scale = 1;
+	size_t disp = 0;
 };
 
 struct IRExprCall
 {
-	IRExpr* func;                 
+	std::string func_name;                 
 	std::vector<IRExpr*> args;    
 	IRExpr* dst = nullptr;       
 };
-struct IRExprESEQ
-{
-	IRExpr* expr;
-};
+
 
 //Get the address of a specific object 
 struct IRExprAddressOf
@@ -275,23 +261,15 @@ struct IRExprAddressOf
 	IRExpr* object;
 };
 
-struct IRExprGlobal
-{
-	std::string name;
-};
 struct IRExpr
 {
 	std::variant<IRExprConst, 
-				IRExprName  ,
 				IRExprTemp  ,
-				IRExprStackObject,
 				IRExprBinop ,
 				IRExprMem   ,
-				IRExprDereference,
 				IRExprAddressOf,
 				IRExprCall  ,
-				IRExprESEQ,
-				IRExprGlobal> expr;
+				IRAddress> expr;
 
 	QualifiedType type;
 
@@ -440,17 +418,6 @@ struct TACMove
 	IRExpr* src;
 };
 
-struct TACMoveMem
-{
-	IRExpr* dst;
-	IRExpr* src;
-};
-
-struct TACLoad // x = *p;
-{
-	IRExpr* dst;
-	IRExpr* src;
-};
 struct TACAddressOf
 {
 	IRExpr* dst; //temp
@@ -494,8 +461,8 @@ struct TACRelationalCJump
 	IRExpr* right;
 	std::string labelFalse;
 };
-// Variant type representing any TAC/IR instruction variant.
-typedef std::variant<TACBinop, TACMove, TACMoveMem, TACLoad, TACAddressOf, TACRelationalCJump, TACCJump, TACJump, TACLabel, TACCall, TACReturn> AnyInstuction;
+
+typedef std::variant<TACBinop, TACMove, TACAddressOf, TACRelationalCJump, TACCJump, TACJump, TACLabel, TACCall, TACReturn> AnyInstuction;
 
 struct Instruction
 {

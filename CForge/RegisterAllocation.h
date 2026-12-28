@@ -167,7 +167,14 @@ private:
 				<< vreg.id << '\n';
 			std::exit(EXIT_FAILURE);
 		}
-
+		else if (operand.kind == MachineOperand::Kind::Address)
+		{
+			auto& mem = std::get<AddressOperand>(operand.operand);
+			RewriteOperand(*mem.address);
+			if (mem.index) {
+				RewriteOperand(*mem.index);
+			}
+		}
 		else if (operand.kind == MachineOperand::Kind::Memory)
 		{
 			auto& mem = std::get<MemoryOperand>(operand.operand);

@@ -8,16 +8,16 @@ class TACLowering
 {
 public:
 
-	TACLowering(IRProgram& mir, std::pmr::polymorphic_allocator<char>& allocator) : ir(mir), _allocator(allocator) {}
+	TACLowering(IRProgram* mir, std::pmr::polymorphic_allocator<char>& allocator) : ir(mir), _allocator(allocator) {}
 
 
 	TACProgram Lower()
 	{
 		TACProgram tacProgram;
 		
-		tacProgram.globals = std::move(ir.globals);
+		tacProgram.globals = std::move(ir->globals);
 		tac.instructions.clear();
-		for (const auto& function : ir.functions)
+		for (const auto& function : ir->functions)
 		{
 			for (auto stat : function.statements) {
 				LowerStatement(*stat);
@@ -99,15 +99,9 @@ private:
 			IRExpr* operator()(const IRExprConst&) const {
 				return expr;
 			}
-
-			IRExpr* operator()(const IRExprName&) const {
-				return expr;
-			}
-
 			IRExpr* operator()(const IRExprTemp&) const {
 				return expr;
 			}
-			
 			IRExpr* operator()(const IRExprBinop& binop) const {
 				
 
@@ -154,8 +148,7 @@ private:
 			IRExpr* operator()(const IRExprCall& call) const {
 				TACCall callInst;
 
-				callInst.function =
-					std::get<IRExprName>(call.func->expr).name;
+				callInst.function = call.func_name;
 
 				for (auto* arg : call.args)
 				{
@@ -169,22 +162,30 @@ private:
 				return callInst.dst;
 			}
 
-			IRExpr* operator()(const IRExprMem& mem) const {
-				auto address = tac.LowerExpr(mem.address);
+			IRExpr* operator()(IRExprMem& mem) const {
+				mem.address = tac.LowerExpr(mem.address);
+				mem.index = tac.LowerExpr(mem.index);
 
-				auto temp = tac._allocator.new_object<IRExpr>(IRExprTemp{ ValueID::Create()}, expr->type);
+				if (auto addr = std::get_if<IRExprMem>(&mem.address->expr))
+				{
 
-				tac.Emit(TACMove{ temp, address });
-				return temp;
-			}
-			IRExpr* operator()(const IRExprDereference& deref) const {
-				auto addressVal = tac.LowerExpr(deref.address);
+					auto temp = tac._allocator.new_object<IRExpr>(IRExprTemp{ ValueID::Create() }, QualifiedType::MakePointer(expr->type));
+					tac.Emit(TACMove{ temp, mem.address });
 
-				auto temp = tac._allocator.new_object<IRExpr>(IRExprTemp{ ValueID::Create()}, expr->type);
+					mem.address = temp;
 
-				tac.Emit(TACLoad{ temp, addressVal });
+				}
+				if (auto addr = std::get_if<IRExprMem>(&mem.index->expr))
+				{
 
-				return temp;
+					auto temp = tac._allocator.new_object<IRExpr>(IRExprTemp{ ValueID::Create() }, QualifiedType::MakePointer(expr->type));
+					tac.Emit(TACMove{ temp, mem.index });
+
+					mem.index = temp;
+					
+				}
+
+				return expr;
 			}
 			IRExpr* operator()(const IRExprAddressOf& address) const {
 				auto object = tac.LowerExpr(address.object);
@@ -195,35 +196,19 @@ private:
 				return temp;
 			}
 
-			IRExpr* operator()(const IRExprStackObject&) const {
+			IRExpr* operator()(const IRAddress&) const {
 				return expr;
 			}
-			IRExpr* operator()(const IRExprESEQ&) const {
-				return expr;
-			}
-			IRExpr* operator()(const IRExprGlobal&) const {
-				return expr;
-			}
+			
 		};
 
 		if (!expr) return nullptr;
 		return std::visit(ExprVisitor{ *this, expr }, expr->expr);
 	}
 
-
-
 	IRExpr* MakeConst(const ConstValue::Scalar& value) const
 	{
 		return _allocator.new_object<IRExpr>(IRExprConst{ value });
-	}
-	IRExpr* LowerAddress(IRExpr* expr)
-	{
-		if (auto mem = std::get_if<IRExprMem>(&expr->expr))
-		{
-			return LowerExpr(mem->address);
-		}
-
-		return LowerExpr(expr);
 	}
 	void LowerStatement(IRStatement& stat)
 	{
@@ -234,32 +219,11 @@ private:
 			void operator()(IRStatementMove& move)
 			{
 				auto src = tacLowering->LowerExpr(move.src);
+				auto dst = tacLowering->LowerExpr(move.dst);
 
-				if (auto deref = std::get_if<IRExprDereference>(&move.dst->expr))
-				{
-					auto address = tacLowering->LowerExpr(deref->address);
-
-					tacLowering->Emit(
-						TACMoveMem{ address, src } // Store 'src' into memory at 'address'
-					);
-				}
-				else if (auto mem = std::get_if<IRExprMem>(&move.dst->expr))
-				{
-					//auto address = tacLowering->LowerExpr(mem->address);
-					auto loweredMem = tacLowering->LowerExpr(move.dst);
-					tacLowering->Emit(
-						TACMoveMem{ loweredMem, src }
-					);
-					
-				}
-				else
-				{
-					auto dst = tacLowering->LowerExpr(move.dst);
-
-					tacLowering->Emit(
-						TACMove{ dst, src }
-					);
-				}
+				tacLowering->Emit(
+					TACMove{ dst, src }
+				);
 			}
 			void operator()(IRStatementExp& expr)
 			{
@@ -322,18 +286,11 @@ private:
 				if (ret.value) {
 					auto value = tacLowering->LowerExpr(ret.value);
 
-					if (auto mem = std::get_if<IRExprMem>(&ret.value->expr))
-					{
-						auto dst = tacLowering->_allocator.new_object<IRExpr>(IRExprTemp{ Register::VReg{ValueID::Create()}}, ret.value->type);
-						tacLowering->Emit(
-							TACLoad{ dst, value }
-						);
-						tacLowering->Emit(TACReturn{ dst });
-					}
-					else {
-						tacLowering->Emit(TACReturn{ value });
-					}
-
+					auto dst = tacLowering->_allocator.new_object<IRExpr>(IRExprTemp{ Register::VReg{ ValueID::Create() } }, ret.value->type);
+					tacLowering->Emit(
+						TACMove{ dst, value }
+					);
+					tacLowering->Emit(TACReturn{ dst });
 				}
 				else {
 					tacLowering->Emit(TACReturn{ nullptr });
@@ -382,7 +339,7 @@ private:
 		return label + std::to_string(label_counter++);
 	}
 	std::pmr::polymorphic_allocator<char>& _allocator;
-	IRProgram& ir;
+	IRProgram* ir;
 
 	TAC tac;
 	std::unordered_map<std::string, size_t> variables;

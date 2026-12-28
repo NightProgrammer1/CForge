@@ -1,5 +1,31 @@
 #include "IRLowering.h"
 
+namespace {
+	constexpr bool IsValidSibScale(size_t stride) noexcept
+	{
+		return stride == 1 || stride == 2 || stride == 4 || stride == 8;
+	}
+
+	bool TryExtractConstOffset(const IRExpr* expr, int64_t& out) noexcept
+	{
+		if (!expr) return false;
+		if (const auto* c = std::get_if<IRExprConst>(&expr->expr))
+		{
+			out = std::visit([](auto&& v) -> int64_t {
+				if constexpr (std::is_floating_point_v<std::decay_t<decltype(v)>>)
+				{
+					return 0;
+				}
+				else
+				{
+					return static_cast<int64_t>(v);
+				}
+				}, c->data);
+			return true;
+		}
+		return false;
+	}
+}
 IRExpr* IRLowering::LowerExpr(const NodeExpr& expr, ExprContext ctx)
 {
 
@@ -23,12 +49,15 @@ IRExpr* IRLowering::LowerExpr(const NodeExpr& expr, ExprContext ctx)
 		{
 			const QualifiedType& type = ident.type;
 
+
+			
 			if (ident.symbol->isGlobal)
 			{
 				auto globalRef = irLowering->_allocator->new_object<IRExpr>(
-					IRExprGlobal{.name = ident.symbol->name},
+					IRAddress{ident.symbol->name},
 					type);
-				return globalRef;
+				return irLowering->EnsureAddress((globalRef));
+
 			}
 
 			if (ident.symbol->stackOffset == 0)
@@ -42,10 +71,13 @@ IRExpr* IRLowering::LowerExpr(const NodeExpr& expr, ExprContext ctx)
 			object.alignment = TypeInfo::GetTypeAlignment(type);
 			object.offset = ident.symbol->stackOffset;
 
-			return irLowering->_allocator->new_object<IRExpr>(
-				IRExprStackObject{object},
-				type
-			);
+			auto addr = irLowering->_allocator->new_object<IRExpr>(
+				IRAddress{ object },
+				type);
+
+			
+
+			return irLowering->EnsureAddress((addr));
 		}
 		IRExpr* operator()(const NodeExprVoid&)
 		{
@@ -153,15 +185,14 @@ IRExpr* IRLowering::LowerExpr(const NodeExpr& expr, ExprContext ctx)
 		IRExpr* operator()(const NodeExprCall& funcCall)
 		{
 			IRExprCall call;
-			auto name = irLowering->_allocator->new_object<IRExpr>(IRExprName{ funcCall.name });
-			call.func = name;
+			call.func_name = funcCall.name;
 			for (auto& arg : funcCall.args)
 			{
 				auto loweredArg = irLowering->LowerExpr(*arg);
 					
 				if (TypeInfo::IsStruct(arg->type) || TypeInfo::IsArray(arg->type))
 				{
-					loweredArg = irLowering->EnsureAddress(loweredArg);
+					loweredArg = irLowering->_allocator->new_object<IRExpr>(IRExprAddressOf{ irLowering->EnsureAddress(loweredArg) });
 				}
 				call.args.push_back(loweredArg);
 			}
@@ -193,11 +224,7 @@ IRExpr* IRLowering::LowerExpr(const NodeExpr& expr, ExprContext ctx)
 			case TokenType::ampersand:
 				{
 					auto target = irLowering->LowerExpr(*un.expr, ExprContext::LValue);
-
-					if (auto mem = std::get_if<IRExprMem>(&target->expr)) {
-						return mem->address;
-					}
-					return irLowering->_allocator->new_object<IRExpr>(IRExprAddressOf{ target }, expr.type);
+					return irLowering->_allocator->new_object<IRExpr>(IRExprAddressOf{ irLowering->EnsureAddress(target) }, expr.type);
 				}
 			case TokenType::star:
 				{
@@ -218,7 +245,7 @@ IRExpr* IRLowering::LowerExpr(const NodeExpr& expr, ExprContext ctx)
 
 					if (ctx == ExprContext::RValue)
 					{
-						result = irLowering->_allocator->new_object<IRExpr>(IRExprDereference{ address }, exprType);
+						result = irLowering->_allocator->new_object<IRExpr>(IRExprMem{ address }, exprType);
 					}
 					else
 					{
@@ -359,64 +386,59 @@ IRExpr* IRLowering::LowerExpr(const NodeExpr& expr, ExprContext ctx)
 
 			const StructField* field = access.resolvedField;
 			const QualifiedType fieldType = field->type;
-			const size_t offset = field->offset;
+			const int64_t fieldOffset = static_cast<int64_t>(field->offset);
 
-			IRExpr* baseAddr = nullptr;
-
-			if (access.isArrow) {
-				// p->field: evaluate p as an RValue pointer
-				baseAddr = irLowering->LowerExpr(*access.base, ExprContext::RValue);
-			}
-			else {
-				// a.field: lower base as LValue to get its address
-				IRExpr* baseTarget = irLowering->LowerExpr(*access.base, ExprContext::LValue);
-				baseTarget = irLowering->EnsureAddress(baseTarget);
-				if (!baseTarget) {
-					return nullptr;
-				}
-				baseAddr = baseTarget;
-
-					
-			}
-
-			if (!baseAddr) {
+			IRExpr* baseExpr = irLowering->LowerExpr(*access.base, ExprContext::LValue);
+			if (!baseExpr) {
 				return nullptr;
 			}
 
-			// Compute &base.field (or &ptr->field)
-			IRExpr* fieldAddr = baseAddr;
-			if (offset != 0) {
-				IRExpr* offsetConst = irLowering->_allocator->new_object<IRExpr>(
-					IRExprConst{ offset },
-					QualifiedType::MakePointer(QualifiedType{ Type::MakeInt() })
-				);
-				fieldAddr = irLowering->_allocator->new_object<IRExpr>(
-					IRExprBinop{ BinaryOp::Add, baseAddr, offsetConst },
-					QualifiedType::MakePointer(QualifiedType{ Type::MakeInt() })
-				);
+			// If access.base is a pointer, dereference/use the pointer value as the base.
+			if (TypeInfo::IsPointer(access.base->type)) {
+				IRExpr* ptrVal = irLowering->EnsureAddress(irLowering->LowerExpr(*access.base, ExprContext::RValue));
+				if (!ptrVal) {
+					return nullptr;
+				}
+				IRExprMem mem{};
+				mem.address = ptrVal;
+				mem.index = nullptr;
+				mem.scale = 1;
+				mem.disp = fieldOffset;
+				return irLowering->_allocator->new_object<IRExpr>(mem, fieldType);
 			}
 
-			// Aggregate fields (arrays / structs) behave like addresses/lvalues rather than scalar loads
-			if (TypeInfo::IsArray(fieldType) || TypeInfo::IsStruct(fieldType)) {
-				return irLowering->_allocator->new_object<IRExpr>(IRExprMem{ fieldAddr }, QualifiedType::MakePointer(fieldType));
+			IRExprMem mem{};
+			mem.address = baseExpr;
+			mem.index = nullptr;
+			mem.scale = 1;
+			mem.disp = fieldOffset;
+
+			// Fold into an existing IRExprMem when possible (e.g., nested struct or array element).
+			if (const auto* baseMem = std::get_if<IRExprMem>(&baseExpr->expr)) {
+				if (baseMem->address) {
+					mem.address = baseMem->address;
+					mem.index = baseMem->index;
+					mem.scale = baseMem->scale;
+					mem.disp += baseMem->disp;
+				}
 			}
 
-			if (ctx == ExprContext::LValue) {
-				return irLowering->_allocator->new_object<IRExpr>(IRExprMem{ fieldAddr }, QualifiedType::MakePointer(fieldType));
-			}
-
-			return irLowering->_allocator->new_object<IRExpr>(IRExprDereference{ fieldAddr }, fieldType);
+			return irLowering->_allocator->new_object<IRExpr>(mem, fieldType);
 		}
 		IRExpr* operator()(const NodeExprTernary& ternary) {
 
-			auto condVal = irLowering->LowerExpr(*ternary.condition);
 
+			
 			std::string labelFalse = irLowering->GetFreshLabel("tern_false_");
+			std::string labelTrue = irLowering->GetFreshLabel("tern_true_");
 			std::string labelEnd = irLowering->GetFreshLabel("tern_end_");
 
+			irLowering->LowerCondition(*ternary.condition, labelTrue, labelFalse);
+
 			auto resultTemp = irLowering->CreateTemp(expr.type);
-			// True path (fallthrough when condVal is non-zero)
-			irLowering->Emit(IRStatementCJump{ condVal, labelFalse });
+
+			irLowering->Emit(IRStatementLabel{ labelTrue });
+
 			auto thenVal = irLowering->LowerExpr(*ternary.left);
 			auto coercedThen = irLowering->CastTo(thenVal, expr.type);
 			irLowering->Emit(IRStatementMove{ resultTemp, coercedThen });
@@ -464,68 +486,119 @@ IRExpr* IRLowering::LowerExpr(const NodeExpr& expr, ExprContext ctx)
 		}
 		IRExpr* operator()(const NodeExprArrayAccess& access)
 		{
-			if (!access.array) return nullptr;
+			if (!access.array || access.indices.empty()) return nullptr;
 
 			auto* arrayExpr = access.array;
+			const size_t totalDimensions = TypeInfo::GetArrayDimensions(arrayExpr->type).size();
 			const QualifiedType elemType = TypeInfo::GetBaseType(arrayExpr->type);
-			const QualifiedType elemPtrType = QualifiedType::MakePointer(elemType);
-			const QualifiedType offsetType = elemPtrType; // 64-bit index/byte offset
+			const QualifiedType resultType = expr.type;
 
-			// Get base address of the array/pointer
+			const QualifiedType offsetType = QualifiedType::MakePointer(resultType);
+
 			IRExpr* baseLVal = irLowering->LowerExpr(*arrayExpr, ExprContext::LValue);
-			baseLVal = irLowering->EnsureAddress(baseLVal);
 			if (!baseLVal) return nullptr;
-			IRExpr* addr = baseLVal; // StackObject/Global/Mem -> addr
 
-			// Accumulate byte offset across dimensions
-			IRExpr* totalOffset = nullptr;
-			for (size_t i = 0; i < access.indices.size(); ++i) {
-				IRExpr* index = irLowering->LowerExpr(*access.indices[i], ExprContext::RValue);
+			IRExprMem mem{};
+			mem.address = baseLVal;
+			mem.index = nullptr;
+			mem.scale = 1;
+			mem.disp = 0;
+
+			if (const auto* baseMem = std::get_if<IRExprMem>(&baseLVal->expr))
+			{
+				if (!baseMem->index && baseMem->address)
+				{
+					mem.address = baseMem->address;
+					mem.disp = baseMem->disp;
+				}
+			}
+			size_t dynamicCount = 0;
+			IRExpr* lastDynamicIdx = nullptr;
+			size_t lastDynamicStride = 1;
+			IRExpr* dynamicOffset = nullptr;
+
+			for (size_t i = 0; i < access.indices.size(); ++i)
+			{
+				IRExpr* indexExpr = irLowering->LowerExpr(*access.indices[i], ExprContext::RValue);
+				if (!indexExpr) return nullptr;
+
 				const size_t stride = irLowering->GetArrayStride(access, i);
+				int64_t constIdx = 0;
+				if (TryExtractConstOffset(indexExpr, constIdx))
+				{
+					mem.disp += constIdx * static_cast<int64_t>(stride);
+					continue;
+				}
 
-				IRExpr* dimOffset = index;
-				if (stride != 1) {
+				++dynamicCount;
+				lastDynamicIdx = indexExpr;
+				lastDynamicStride = stride;
+
+				IRExpr* dimOffset = indexExpr;
+				if (stride != 1)
+				{
 					auto* strideExpr = irLowering->_allocator->new_object<IRExpr>(
 						IRExprConst{ static_cast<uint64_t>(stride) },
 						offsetType
 					);
 					dimOffset = irLowering->_allocator->new_object<IRExpr>(
-						IRExprBinop{ BinaryOp::Mul, index, strideExpr },
+						IRExprBinop{ BinaryOp::Mul, indexExpr, strideExpr },
 						offsetType
 					);
 				}
 
-				if (!totalOffset) {
-					totalOffset = dimOffset;
-				}
-				else {
-					totalOffset = irLowering->_allocator->new_object<IRExpr>(
-						IRExprBinop{ BinaryOp::Add, totalOffset, dimOffset },
+				dynamicOffset = dynamicOffset
+					? irLowering->_allocator->new_object<IRExpr>(
+						IRExprBinop{ BinaryOp::Add, dynamicOffset, dimOffset },
 						offsetType
-					);
-				}
+					)
+					: dimOffset;
 			}
 
-			if (totalOffset) {
-				addr = irLowering->_allocator->new_object<IRExpr>(
-					IRExprBinop{ BinaryOp::Add, addr, totalOffset },
-					elemPtrType
+			// Fast path: single dynamic index with a legal x86-64 SIB scale
+			if (dynamicCount == 1 && lastDynamicIdx && IsValidSibScale(lastDynamicStride))
+			{
+				IRExpr* idx64 = lastDynamicIdx;
+				if (lastDynamicIdx->type.base_type->is_signed && lastDynamicIdx->type.Size() < 8)
+				{
+					//idx64 = irLowering->_allocator->new_object<IRExpr>(
+						//IRExprCast{ lastDynamicIdx, offsetType },
+						//offsetType
+					//);
+				}
+
+				mem.index = irLowering->EnsureAddress(idx64);
+				mem.scale = static_cast<uint8_t>(lastDynamicStride);
+				return irLowering->_allocator->new_object<IRExpr>(mem, resultType);
+			}
+
+			// Fallback: multiple dynamic indices or non-SIB stride
+			if (dynamicOffset)
+			{
+				IRExpr* baseAddrExpr = irLowering->_allocator->new_object<IRExpr>(IRExprAddressOf{ irLowering->EnsureAddress(mem.address) }, offsetType);
+				IRExpr* offsetExpr = dynamicOffset;
+				if (mem.disp != 0)
+				{
+					auto* dispExpr = irLowering->_allocator->new_object<IRExpr>(
+						IRExprConst{ mem.disp },
+						offsetType
+					);
+					offsetExpr = irLowering->_allocator->new_object<IRExpr>(
+						IRExprBinop{ BinaryOp::Add, offsetExpr, dispExpr },
+						offsetType
+					);
+					mem.disp = 0; // folded into offsetExpr; avoid double-counting in emission
+				}
+
+				mem.address = irLowering->_allocator->new_object<IRExpr>(
+					IRExprBinop{ BinaryOp::Add, baseAddrExpr, offsetExpr },
+					offsetType
 				);
-			}
-			int grid[2][2];
-
-			// Partial indexing (e.g. grid[i] on T[M][N])
-			const size_t totalDimensions = TypeInfo::GetArrayDimensions(arrayExpr->type).size();
-			const QualifiedType resultType = (access.indices.size() < totalDimensions)
-				                                 ? irLowering->SliceArrayType(arrayExpr->type, access.indices.size())
-				                                 : elemType;
-
-			// Aggregates stay as Mem locations; scalars deref only in RValue context
-			if (TypeInfo::IsArray(resultType) || TypeInfo::IsStruct(resultType) || ctx == ExprContext::LValue) {
-				return irLowering->_allocator->new_object<IRExpr>(IRExprMem{ addr }, resultType);
+				mem.index = nullptr;
+				mem.scale = 1;
 			}
 
-			return irLowering->_allocator->new_object<IRExpr>(IRExprDereference{ addr }, resultType);
+			return irLowering->_allocator->new_object<IRExpr>(mem, resultType);
 		}
 			
 	} visitor{ this, expr, ctx  };
@@ -555,9 +628,10 @@ void IRLowering::LowerStatement(NodeStatement& stat)
 			stackObject.offset = var.symbol->stackOffset;
 
 			auto dst = irLowering->_allocator->new_object<IRExpr>(
-				IRExprStackObject{ stackObject }, var.type
+				IRAddress{ stackObject }, var.type
 			);
 
+			dst = irLowering->EnsureAddress(dst);
 			if ((TypeInfo::IsStruct(var.type) || TypeInfo::IsArray(var.type)) && var.initializer)
 			{
 				irLowering->LowerInitializer(dst, *var.initializer, var.type, 0);
@@ -593,7 +667,7 @@ void IRLowering::LowerStatement(NodeStatement& stat)
 
 			LabelScope guard(irLowering->conditionalLabels, CondTarget{ labelTrue, labelFalse });
 
-			// Lower condition directly into branches (no condVal, no extra CJump)
+			// Lower condition directly into branches 
 			irLowering->LowerCondition(*ifStmt.condition, labelTrue, labelFalse);
 
 			// Then branch
@@ -675,7 +749,7 @@ void IRLowering::LowerStatement(NodeStatement& stat)
 		{
 			auto src = irLowering->LowerExpr(*assign.expr);
 			auto dst = irLowering->LowerExpr(*assign.target, ExprContext::LValue);
-
+			dst = irLowering->EnsureAddress(dst);
 
 			if (assign.expr && TypeInfo::IsStruct(assign.expr->type)) {
 				src = irLowering->_allocator->new_object<IRExpr>(IRExprAddressOf{ src });
@@ -735,63 +809,60 @@ void IRLowering::LowerStatement(NodeStatement& stat)
 void IRLowering::LowerInitializer(IRExpr* base, NodeExpr& initializer, const QualifiedType& targetType,
 	size_t baseOffset)
 {
-	// 1. Struct initializer list: write each element at its aligned field.offset
+	if (!base) return;
+
+	// Normalize base if it's already a displacement-only IRExprMem
+	IRExpr* effectiveBase = base;
+	size_t effectiveOffset = baseOffset;
+	if (auto* baseMem = std::get_if<IRExprMem>(&base->expr)) {
+		if (!baseMem->index && baseMem->address) {
+			effectiveBase = baseMem->address;
+			effectiveOffset += baseMem->disp;
+		}
+	}
+
 	if (auto* list = std::get_if<NodeExprInitList>(&initializer.var)) {
+		// Struct initializer list
 		if (targetType.base_type && TypeInfo::IsStruct(targetType)) {
 			const NodeStruct* structDecl = targetType.base_type->struct_decl;
 			if (!structDecl) return;
 
-			for (size_t i = 0; i < list->values.size() && i < structDecl->fields.size(); ++i) {
+			const size_t count = std::min(list->values.size(), structDecl->fields.size());
+			for (size_t i = 0; i < count; ++i) {
 				const StructField& field = structDecl->fields[i];
 				LowerInitializer(
-					base,
+					effectiveBase,
 					*list->values[i],
 					field.type,
-					baseOffset + field.offset
+					effectiveOffset + field.offset
 				);
 			}
+			// TODO: zero-fill any remaining fields / struct padding if not already zeroed
 			return;
 		}
 
-		// Array initializer list: step by aligned element stride
+		// Array initializer list
 		if (targetType.base_type && TypeInfo::IsArray(targetType)) {
 			const QualifiedType& elemType = targetType.base_type->element;
-			size_t stride = Memory::AlignTo(elemType.Size(), TypeInfo::GetTypeAlignment(elemType));
+			const size_t stride = Memory::AlignTo(elemType.Size(), TypeInfo::GetTypeAlignment(elemType));
+			const size_t count = list->values.size();
 
-			for (size_t i = 0; i < list->values.size(); ++i) {
+			for (size_t i = 0; i < count; ++i) {
 				LowerInitializer(
-					base,
+					effectiveBase,
 					*list->values[i],
 					elemType,
-					baseOffset + i * stride
+					effectiveOffset + i * stride
 				);
 			}
+			// TODO: zero-fill remaining elements if count < maxElems
 			return;
 		}
 	}
 
-	// 3. Leaf / scalar (or whole-aggregate copy expression, e.g. `struct Data2 x = otherData2;`)
-	auto address = _allocator->new_object<IRExpr>(
-		IRExprAddressOf{ base },
-		QualifiedType::MakePointer(QualifiedType{ Type::MakeChar() })
-	);
-
-	auto offsetExpr = _allocator->new_object<IRExpr>(
-		IRExprConst{ ConstValue::Scalar{ baseOffset } },
-		QualifiedType{ Type::MakeLong() } // pointer-width offset on x86-64
-	);
-
-	auto elementAddress = _allocator->new_object<IRExpr>(
-		IRExprBinop{
-			TokenToBinaryOp(TokenType::plus),
-			address,
-			offsetExpr,
-		},
-		QualifiedType::MakePointer(QualifiedType{ Type::MakeChar() })
-	);
-
+	// Leaf scalar or aggregate copy expression
 	auto destination = _allocator->new_object<IRExpr>(
-		IRExprMem{ elementAddress },
+		IRExprMem{ effectiveBase, nullptr, 1, effectiveOffset },
 		targetType
 	);
 
@@ -850,18 +921,6 @@ size_t IRLowering::GetArrayStride(const NodeExprArrayAccess& access, size_t dim)
 	}
 
 	return stride;
-}
-
-QualifiedType IRLowering::SliceArrayType(QualifiedType type, size_t consumedDims)
-{
-	while (consumedDims > 0 && TypeInfo::IsArray(type)) {
-		if (!type.base_type || !type.base_type->element) {
-			break;
-		}
-		type = type.base_type->element; 
-		--consumedDims;
-	}
-	return type;
 }
 
 void IRLowering::ParseFunction(IRProgram& tree, const NodeFunction* func)

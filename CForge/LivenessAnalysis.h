@@ -57,12 +57,12 @@ public:
 
         
         size_t totalBytes = 0;
-        for (const auto& obj : function.stackObjects) // replace with your StackObject container
+        for (const auto& obj : function.stackObjects) 
         {
             if (!liveStacks.contains(obj.id))
                 continue;
 
-            // If StackObject has an `alignment` field, align before adding `obj.size`
+            
             totalBytes = Memory::AlignTo(totalBytes, obj.alignment);
             totalBytes += obj.size;
         }
@@ -298,6 +298,12 @@ private:
                         usedTemps.insert(addrTemp->virtualRegister.id);
                     }
                 }
+                if (mem->index)
+                {
+                    if (const auto* addrTemp = std::get_if<IRExprTemp>(&mem->index->expr)) {
+                        usedTemps.insert(addrTemp->virtualRegister.id);
+                    }
+                }
             }
             else if (const auto* addr = std::get_if<IRExprAddressOf>(&expr->expr)) {
                 if (addr->object) {
@@ -322,13 +328,6 @@ private:
                     if (move->dst && !std::holds_alternative<IRExprTemp>(move->dst->expr)) {
                         addOperandTemps(move->dst);
                     }
-                }
-                else if (const auto* moveMem = std::get_if<TACMoveMem>(&ins->expr)) {
-                    addOperandTemps(moveMem->src);
-                    addOperandTemps(moveMem->dst);
-                }
-                else if (const auto* load = std::get_if<TACLoad>(&ins->expr)) {
-                    addOperandTemps(load->src);
                 }
                 else if (const auto* addrOf = std::get_if<TACAddressOf>(&ins->expr)) {
                     addOperandTemps(addrOf->object);
@@ -372,36 +371,44 @@ private:
     {
         if (!ins) return true;
         return std::holds_alternative<TACCall>(ins->expr) ||
-            std::holds_alternative<TACMoveMem>(ins->expr) ||
             std::holds_alternative<TACReturn>(ins->expr) ||
             std::holds_alternative<TACJump>(ins->expr) ||
             std::holds_alternative<TACCJump>(ins->expr) ||
             std::holds_alternative<TACRelationalCJump>(ins->expr);
     }
-    static void AddDef(UseDefResult& out, const std::optional<Uses>& item)
+    static void AddDef(UseDefResult& out, const std::vector<Uses>& uses)
     {
-        if (!item) return;
-        if (auto vreg = std::get_if<Register::VReg>(&*item))
+        if (uses.empty()) return;
+
+        for (auto use : uses)
         {
-            out.vreg.def.insert(*vreg);
-        }
-        else if (auto stackId = std::get_if<size_t>(&*item))
-        {
-            out.stack.def.insert(*stackId);
+            if (auto vreg = std::get_if<Register::VReg>(&use))
+            {
+                out.vreg.use.insert(*vreg);
+            }
+            else if (auto stackId = std::get_if<size_t>(&use))
+            {
+                out.stack.use.insert(*stackId);
+            }
         }
     }
 
-    static void AddUse(UseDefResult& out, const std::optional<Uses>& item)
+    static void AddUse(UseDefResult& out, const std::vector<Uses>& uses)
     {
-        if (!item) return;
-        if (auto vreg = std::get_if<Register::VReg>(&*item))
+        if (uses.empty()) return;
+
+        for (auto use : uses)
         {
-            out.vreg.use.insert(*vreg);
+            if (auto vreg = std::get_if<Register::VReg>(&use))
+            {
+                out.vreg.use.insert(*vreg);
+            }
+            else if (auto stackId = std::get_if<size_t>(&use))
+            {
+                out.stack.use.insert(*stackId);
+            }
         }
-        else if (auto stackId = std::get_if<size_t>(&*item))
-        {
-            out.stack.use.insert(*stackId);
-        }
+       
     }
 
     std::optional<UseDefResult> Collect(Instruction* ins)
@@ -412,14 +419,6 @@ private:
         if (auto move = std::get_if<TACMove>(&ins->expr))
         {
             AddDef(out, CollectUses(move->dst));
-            AddUse(out, CollectUses(move->src));
-            return out;
-        }
-        else if (auto move = std::get_if<TACMoveMem>(&ins->expr))
-        {
-            // Writing to memory reads the destination address/pointer and source value,
-            // rather than directly overwriting a single StackObject slot.
-            AddUse(out, CollectUses(move->dst));
             AddUse(out, CollectUses(move->src));
             return out;
         }
@@ -465,31 +464,37 @@ private:
             }
             return out;
         }
-        else if (auto load = std::get_if<TACLoad>(&ins->expr))
-        {
-            AddDef(out, CollectUses(load->dst));
-            AddUse(out, CollectUses(load->src));
-            return out;
-        }
 
         return {};
     }
 
-    std::optional<Uses> CollectUses(IRExpr* src)
+    std::vector<Uses> CollectUses(IRExpr* src)
     {
         if (!src) return {};
 
         if (auto temp = std::get_if<IRExprTemp>(&src->expr))
         {
-            return temp->virtualRegister;
+            return { temp->virtualRegister };
         }
         else if (auto mem = std::get_if<IRExprMem>(&src->expr))
         {
-            return CollectUses(mem->address);
+            auto uses = CollectUses(mem->address);
+            if (mem->index) {
+                auto indexUses = CollectUses(mem->index);
+                uses.insert(uses.end(), indexUses.begin(), indexUses.end());
+            }
+            return uses;
         }
-        else if (auto stack = std::get_if<IRExprStackObject>(&src->expr))
+        else if (auto addr = std::get_if<IRAddress>(&src->expr))
         {
-            return stack->id.id;
+            if (auto stack = std::get_if<Register::StackObject>(&addr->addr))
+            {
+                return { stack->id };
+            }
+            if (auto vreg = std::get_if<Register::VReg>(&addr->addr))
+            {
+                return { *vreg };
+            }
         }
 
         return {};

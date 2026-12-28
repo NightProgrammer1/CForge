@@ -39,7 +39,8 @@ TEST_EXPECTATIONS = {
     "global_struct.c" : 0,
     "struct_inside_array_inside_struct.c": 5,
     "pointer_struct_arrow_access.c": 0,
-    "typedef_structs.c": 10
+    "typedef_structs.c": 10,
+    "struct_typedef_pointers_array.c": 55
 }
 
 GREEN = "\033[92m"

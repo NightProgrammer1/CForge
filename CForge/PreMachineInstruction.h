@@ -103,10 +103,22 @@ struct LabelOperand
 {
     std::string label;
 };
+
+struct AddressOperand
+{
+    std::shared_ptr<MachineOperand> address;
+    std::shared_ptr<MachineOperand> index;
+    uint8_t scale = 0;
+    size_t disp = 0;
+
+};
 struct MemoryOperand
 {
     std::shared_ptr<MachineOperand> address;
+
 };
+
+
 
 
 struct MachineOperand
@@ -120,13 +132,29 @@ struct MachineOperand
         StackSlot,
         StackObject,
         Label,
-        Memory
+        Memory,
+        Address
     };
-    std::variant< VRegOperand, LabelOperand, PhysicalRegOperand, StackSlotOperand, StackObjectOperand, ImmediateOperand, MemoryOperand> operand;
+    std::variant< VRegOperand, LabelOperand, PhysicalRegOperand, StackSlotOperand, StackObjectOperand, ImmediateOperand, MemoryOperand, AddressOperand> operand;
     Kind kind;
     Memory::OperandSize size = Memory::OperandSize::Dword;
     bool IsSizeSpecified = false;
     bool isUnsigned = false;
+
+
+    bool operator==(const MachineOperand& other) const
+    {
+		if (auto vreg = std::get_if<VRegOperand>(&operand))
+		{
+			if (auto vreg2 = std::get_if<VRegOperand>(&other.operand))
+			{
+                if (vreg->vreg.id == vreg->vreg.id) { return true; }
+			}
+		}
+
+        return false;
+    }
+
     static MachineOperand VReg(const Register::VReg& reg, Memory::OperandSize size, bool isSizeSpecified = false)
     {
         return { VRegOperand(reg), Kind::VReg, size, isSizeSpecified };
@@ -157,9 +185,13 @@ struct MachineOperand
     {
         return { ImmediateOperand(value), Kind::Immediate, size };
     }
-    static MachineOperand Memory(const MachineOperand& operand, bool isSizeSpecified = true)
+    static MachineOperand Memory(const MachineOperand& address, const MachineOperand& index, uint8_t scale, bool isSizeSpecified = true)
     {
-        return { MemoryOperand( std::make_shared<MachineOperand>(operand)), Kind::Memory, operand.size, isSizeSpecified};
+
+        auto i = std::make_shared<MachineOperand>(index);
+        auto addr = std::make_shared<MachineOperand>(address);
+
+        return { AddressOperand{ addr, i, scale }, Kind::Address, address.size, isSizeSpecified };
     }
     static MachineOperand Memory(const MachineOperand& operand, Memory::OperandSize size, bool isSizeSpecified = true)
     {
@@ -255,9 +287,23 @@ private:
         else if (auto mem = std::get_if<IRExprMem>(&expr->expr))
         {
             assert(expr->type && "ICE: Missing type in IRExprMem");
-            return MachineOperand::Memory(
-                *LowerTacExpr(mem->address), expr->type.Size()
-            );
+
+            auto address = LowerTacExpr(mem->address);
+            auto index = LowerTacExpr(mem->index);
+
+            auto addr = std::make_shared<MachineOperand>(*address);
+            std::shared_ptr<MachineOperand> i = nullptr;
+            if (index)
+            {
+                i = std::make_shared<MachineOperand>(*index);
+            }
+            AddressOperand operand = { addr, i, mem->scale, mem->disp};
+            MachineOperand op = {operand, MachineOperand::Kind::Address};
+
+
+            auto dest = MachineOperand::Memory(op, static_cast<OperandSize>(expr->type.Size())); // destination size is always the same as source size
+
+            return dest;
         }
         else if (auto constant = std::get_if<IRExprConst>(&expr->expr))
         {
@@ -275,18 +321,27 @@ private:
                 return loweredAdd;
             }
         }
-        else if (auto object = std::get_if<IRExprStackObject>(&expr->expr))
+        else if (auto addr = std::get_if<IRAddress>(&expr->expr))
         {
-            assert(expr->type && "ICE: Missing type in IRExprStackObject");
+            assert(expr->type && "ICE: Missing type in IRAddress");
 
-			stackObjects.insert(object->id);
-            return MachineOperand::StackSlot(object->id.offset, expr->type.Size(), !expr->type.base_type->is_signed);
+            if (auto object = std::get_if<Register::StackObject>(&addr->addr))
+            {
+                assert(expr->type && "ICE: Missing type in IRExprStackObject");
+
+                stackObjects.insert(*object);
+                return MachineOperand::StackSlot(object->offset, expr->type.Size(), !expr->type.base_type->is_signed);
+            }
+            if (auto global = std::get_if<std::string>(&addr->addr))
+            {
+                assert(expr->type && "ICE: Missing type in IRExprGlobal");
+
+                return MachineOperand::Label("rel " + *global, static_cast<OperandSize>(expr->type.Size()));
+                // return MachineOperand::Memory();
+            }
+			
         }
-        else if (auto global = std::get_if<IRExprGlobal>(&expr->expr))
-        {
-            assert(expr->type && "ICE: Missing type in IRExprGlobal");
-            return MachineOperand::Memory(MachineOperand::Label("rel " + global->name, static_cast<OperandSize>(expr->type.Size())));
-        }
+       
 
         return std::nullopt;
     }
@@ -384,12 +439,49 @@ private:
                 auto dstOp = ir.LowerTacExpr(move.dst);
                 auto srcOp = ir.LowerTacExpr(move.src);
 
+                assert(dstOp.has_value() && "ICE: Failed to lower destination in TACMove");
+                assert(srcOp.has_value() && "ICE: Failed to lower source in TACMove");
+
+
+                if (dstOp->kind == MachineOperand::Kind::Memory && srcOp->kind == MachineOperand::Kind::Memory)
+                {
+                    MachineInstruction intra;
+
+                    auto dst = MachineOperand::PhysicalReg(ir.SCRATCH, srcOp->size);
+                    intra.opcode = MachineOpcode::MOV;
+                    intra.operands.push_back(dst);
+                    intra.operands.push_back(*srcOp);
+
+                    ir.Emit(intra);
+
+                    *srcOp = dst;
+                }
+
+
+
+
+                auto dstSize = dstOp->size;
+                auto scrSize = srcOp->size;
+
                 
                 code.opcode = MachineOpcode::MOV;
 
-				assert(dstOp.has_value() && "ICE: Failed to lower destination in TACMove");
-				assert(srcOp.has_value() && "ICE: Failed to lower source in TACMove");
+                if (dstSize == Memory::OperandSize::Qword && scrSize < Memory::OperandSize::Qword && srcOp->kind != MachineOperand::Kind::Immediate)
+                {
+                    code.opcode = MachineOpcode::MOVSXD;
+                }
+                else if (dstSize >= Memory::OperandSize::Dword && scrSize <= Memory::OperandSize::Word && srcOp->kind != MachineOperand::Kind::Immediate)
+                {
+                    if (!srcOp->isUnsigned) {
+                        code.opcode = MachineOpcode::MOVSX;
+                    }
+                    else {
+                        code.opcode = MachineOpcode::MOVZX;
+                    }
+                }
 
+
+			
 
                 code.operands.push_back(*dstOp);
                 code.operands.push_back(*srcOp);
@@ -403,6 +495,7 @@ private:
 				auto dst = ir.LowerTacExpr(address.dst);
 				auto obj = ir.LowerTacExpr(address.object);
 
+                obj->IsSizeSpecified = false;
 				assert(dst.has_value() && "ICE: Failed to lower destination in TACAddressOf");
 				assert(obj.has_value() && "ICE: Failed to lower object in TACAddressOf");
 
@@ -411,59 +504,6 @@ private:
 
 				ir.Emit(code);
 			}
-            void operator()(const TACLoad& load) {
-                MachineInstruction code;
-                auto dstOp = ir.LowerTacExpr(load.dst);
-                auto srcOp = ir.LowerTacExpr(load.src);
-
-				assert(dstOp.has_value() && "ICE: Failed to lower destination in TACLoad");
-				assert(srcOp.has_value() && "ICE: Failed to lower source in TACLoad");
-
-                OperandSize accessSize = dstOp->size;
-                auto memOp = MachineOperand::Memory(
-                    *srcOp,
-                    accessSize, false
-                );
-                if (accessSize == OperandSize::Dword && dstOp->size == OperandSize::Qword)
-                {
-                    code.opcode = MachineOpcode::MOVSXD;
-
-                }
-                else
-                {
-                    code.opcode = MachineOpcode::MOV;
-
-                }
-                code.operands.push_back(*dstOp);
-                code.operands.push_back(memOp);
-                ir.Emit(code);
-
-            }
-            void operator()(const TACMoveMem& move) {
-                MachineInstruction code;
-
-                auto address = ir.LowerTacExpr(move.dst);
-                auto src = ir.LowerTacExpr(move.src);
-
-				assert(address.has_value() && "ICE: Failed to lower destination expression in TACMoveMem");
-				assert(src.has_value() && "ICE: Failed to lower source expression in TACMoveMem");
-
-                code.opcode = MachineOpcode::STORE;
-
-
-                auto dest = MachineOperand::Memory(*address, src->size); // destination size is always the same as source size
-
-
-                code.operands.push_back(
-                    dest
-                );
-
-                code.operands.push_back(
-                    *src
-                );
-
-                ir.Emit(code);
-            }
             void operator()(const TACCJump& cjump) {
                
                 auto cond = ir.LowerTacExpr(cjump.cond);
@@ -613,7 +653,7 @@ private:
 
                 ir.Emit(returnCode);
             }
-
+           
         }visitor{ *this };
         std::visit(visitor, tacInstruction->expr);
        

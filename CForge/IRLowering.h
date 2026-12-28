@@ -29,7 +29,7 @@ class IRLowering
 {
 public:
 
-	IRLowering(const NodeProg& program, std::pmr::polymorphic_allocator<char>& allocator) : ast(&program), _allocator(&allocator){}
+	IRLowering(const NodeProg* program, std::pmr::polymorphic_allocator<char>& allocator) : ast(program), _allocator(&allocator){}
 
 
 	IRProgram Lower()
@@ -55,10 +55,15 @@ public:
 private:
 	
 	IRExpr* LowerExpr(const NodeExpr& expr, ExprContext ctx = ExprContext::RValue);
+	void LowerStatement(NodeStatement& stat);
 
 	IRExpr* EnsureAddress(IRExpr* expr) const
 	{
-		return _allocator->new_object<IRExpr>(IRExprAddressOf{ expr });
+		if (!std::holds_alternative<IRExprMem>(expr->expr)) {
+			return _allocator->new_object<IRExpr>(IRExprMem{ expr }, expr->type);
+		}
+
+		return expr;
 	}
 
 	
@@ -81,7 +86,6 @@ private:
 		Emit(IRStatementCast{ dstTemp, expr, srcType, targetType });
 		return dstTemp;
 	}
-	void LowerStatement(NodeStatement& stat);
 
 	void LowerInitializer(
 		IRExpr* base,
@@ -92,25 +96,6 @@ private:
 	void LowerCondition(const NodeExpr& expr, const std::string& trueLabel, const std::string& falseLabel);
 
 	static size_t GetArrayStride(const NodeExprArrayAccess& access, size_t dim);
-
-	static QualifiedType SliceArrayType(QualifiedType type, size_t consumedDims);
-
-	static IRExpr* LowerAddress(IRExpr* expr)
-	{
-		if (auto mem = std::get_if<IRExprMem>(&expr->expr))
-		{
-			return mem->address;
-		}
-		else if (auto add = std::get_if<IRExprAddressOf>(&expr->expr))
-		{
-			return add->object;
-		}
-
-
-		return expr;
-	}
-
-
 
 
 

@@ -152,57 +152,30 @@ private:
 	{
 		for (const auto& var : global) {
 			_output << var.name << ":\n";
-			auto size = Memory::OperandSize(var.type.Size());
-			std::string directive = GetDataDirective(size);
+			const size_t totalSize = var.type.Size();
+
+			if (!var.initial_value.has_value()) {
+				if (totalSize > 0) {
+					_output << "    times " << totalSize << " db 0\n";
+				}
+				continue;
+			}
 
 			if (var.initial_value.has_value()) {
-				std::visit([&](const auto& val) {
-					using T = std::decay_t<decltype(val)>;
-
-					if constexpr (std::is_same_v<T, ConstValue::Scalar>) {
-						std::visit([&](const auto& scalarVal) {
-							_output << "    " << directive << " " << scalarVal << "\n";
-							}, val);
-					}
-					else if constexpr (std::is_same_v<T, std::vector<ConstValue>>) {
-						_output << "    " << directive << " ";
-						for (size_t i = 0; i < val.size(); ++i) {
-							std::visit([&](const auto& elemVal) {
-								using ElemT = std::decay_t<decltype(elemVal)>;
-								if constexpr (std::is_same_v<ElemT, ConstValue::Scalar>) {
-									std::visit([&](const auto& scalarVal) {
-										_output << scalarVal;
-										}, elemVal);
-								}
-								}, val[i].data); 
-
-							if (i + 1 < val.size()) {
-								_output << ", ";
-							}
+				if (TypeInfo::IsStruct(var.type))
+				{
+					if (var.type.base_type && var.type.base_type->struct_decl)
+						if (auto array = std::get_if<std::vector<ConstValue>>(&var.initial_value->data)) {
+							EmitStructInitializer(*var.type.base_type->struct_decl, *array );
 						}
-						_output << "\n";
-					}
-					else if constexpr (std::is_same_v<T, ConstValue::Pointer>) {
-						std::string target_name = "";
+				}else if (TypeInfo::IsArray(var.type))
+				{
+					EmitConstValue(TypeInfo::GetBaseType(var.type), *var.initial_value);
 
-						// Search your existing globals vector for the matching variable ID
-						for (const auto& global_var : program.globals) {
-							if (global_var.id == val.variable_id) { 
-								target_name = global_var.name;
-								break;
-							}
-						}
-
-						assert(!target_name.empty() && "ICE: Failed to resolve pointer target ID in globals vector");
-
-						_output << "    dq " << target_name << "\n";
-					}
-
-					}, var.initial_value->data);
-			}
-			else {
-				// Default uninitialized to 0 using the correct type size directive
-				_output << "    " << directive << " 0\n";
+				}else
+				{
+					EmitConstValue(var.type, *var.initial_value);
+				}
 			}
 		}
 	}
@@ -215,8 +188,12 @@ private:
 		case MachineOpcode::MOV:
 		{
 			assert(ins.operands.size() >= 2 && "Instruction is missing operands");
+
+
 			const auto& dst = ins.operands[0];
 			const auto& src = ins.operands[1];
+
+			if (SameOperand(dst, src)) { return; }
 			Move(dst, src, dst.size);
 			break;
 		}
@@ -277,9 +254,9 @@ private:
 			if (SameOperand(dst, src)) { return; }
 
 			_output << "    lea ";
-			EmitOperand(dst);
+			_output << FormatOperand(dst);
 			_output << ", ";
-			EmitOperand(src);
+			_output << FormatOperand(src);
 			_output << "\n";
 
 			break;
@@ -560,8 +537,78 @@ private:
 		return false;
 	}
 
-	
-	
+	void EmitConstValue(const QualifiedType& type, const ConstValue& value)
+	{
+		std::string directive = Memory::GetDataDirective(static_cast<Memory::OperandSize>(type.Size()));
+		std::visit([&](const auto& val) {
+			using T = std::decay_t<decltype(val)>;
+
+			if constexpr (std::is_same_v<T, ConstValue::Scalar>) {
+				std::visit([&](const auto& scalarVal) {
+					_output << "    " << directive << " " << scalarVal << "\n";
+					}, val);
+			}
+			else if constexpr (std::is_same_v<T, std::vector<ConstValue>>) {
+				_output << "    " << directive << " ";
+				for (size_t i = 0; i < val.size(); ++i) {
+					std::visit([&](const auto& elemVal) {
+						using ElemT = std::decay_t<decltype(elemVal)>;
+						if constexpr (std::is_same_v<ElemT, ConstValue::Scalar>) {
+							std::visit([&](const auto& scalarVal) {
+								_output << scalarVal;
+								}, elemVal);
+						}
+						}, val[i].data);
+
+					if (i + 1 < val.size()) {
+						_output << ", ";
+					}
+				}
+				_output << "\n";
+			}
+			else if constexpr (std::is_same_v<T, ConstValue::Pointer>) {
+				std::string target_name = "";
+
+				// Search your existing globals vector for the matching variable ID
+				for (const auto& global_var : program.globals) {
+					if (global_var.id == val.variable_id) {
+						target_name = global_var.name;
+						break;
+					}
+				}
+
+				assert(!target_name.empty() && "ICE: Failed to resolve pointer target ID in globals vector");
+
+				_output << "    dq " << target_name << "\n";
+			}
+
+			}, value.data);
+	}
+
+	void EmitStructInitializer(const NodeStruct& structDecl, const std::vector<ConstValue>& fields) {
+		const auto& layout = structDecl; // offset, size, directive per field
+		size_t cursor = 0;
+
+		for (size_t i = 0; i < layout.fields.size(); ++i) {
+			const auto& field = layout.fields[i];
+			if (field.offset > cursor) {
+				_output << "    times " << (field.offset - cursor) << " db 0\n";
+				cursor = field.offset;
+			}
+
+			if (i < fields.size()) {
+				EmitConstValue(field.type, fields[i]); // handles Scalar, Pointer, nested struct/array
+			}
+			else {
+				_output << "    times " << field.type.Size() << " db 0\n"; // zero-fill trailing omitted fields
+			}
+			cursor = field.offset + field.type.Size();
+		}
+
+		if (layout.size > cursor) {
+			_output << "    times " << (layout.size - cursor) << " db 0\n"; // tail padding
+		}
+	}
 
 	// Formats a MachineOperand to assembly string syntax
 	std::string FormatOperand(const MachineOperand& op, Memory::OperandSize overrideSize) {
@@ -574,6 +621,13 @@ private:
 		struct Visitor {
 			OperandSize size;
 			X86Generator* gen;
+			const MachineOperand* operand;
+			static std::string FormatDisp(int64_t disp)
+			{
+				if (disp == 0) return "";
+				if (disp > 0)  return " + " + std::to_string(disp);
+				return " - " + std::to_string(-disp);
+			}
 			std::string operator()(const VRegOperand& vreg) {
 				return "v" + std::to_string(vreg.vreg.id);
 			}
@@ -591,19 +645,78 @@ private:
 			std::string operator()(const StackSlotOperand& slot) {
 				// Stack slot offset relative to RBP: [rbp - slot.value]
 				std::string sizeSpecifier = GetSizeSpecifier(size);
+				auto offset = slot.value;
 
-				return sizeSpecifier + " [rbp - " + std::to_string(slot.value) + "]";
+				return "rbp - " + std::to_string(slot.value);
 			}
 
 			std::string operator()(const StackObjectOperand& obj) {
 				// Stack object pointer offset relative to RBP
-				return "[rbp - " + std::to_string(obj.object.size) + "]";
+				std::string sizeSpecifier = GetSizeSpecifier(size);
+				return  sizeSpecifier + "[rbp - " + std::to_string(obj.object.size) + "]";
 			}
 
 			std::string operator()(const LabelOperand& lbl) {
 				return lbl.label;
 			}
 
+			std::string operator()(const AddressOperand& addr)
+			{
+				if (auto label = std::get_if<LabelOperand>(&addr.address->operand))
+				{
+					//return "[rel " + label->label +  "]";
+				}
+				// Memory address registers are always 64-bit pointers (Qword)
+				std::string innerAddr = gen->FormatOperand(*addr.address, OperandSize::Qword);
+				std::string sizeSpecifier = GetSizeSpecifier(size);
+
+
+				if (auto* stackSlot = std::get_if<StackSlotOperand>(&addr.address->operand))
+				{
+					int64_t totalOffset = stackSlot->value - static_cast<int64_t>(addr.disp);
+
+					if (addr.index)
+					{
+						if (auto* imm = std::get_if<ImmediateOperand>(&addr.index->operand))
+						{
+							const int64_t idx = std::visit([](auto&& v) -> int64_t {
+								if constexpr (std::is_floating_point_v<std::decay_t<decltype(v)>>) {
+									return static_cast<int64_t>(v);
+								}
+								else {
+									return static_cast<int64_t>(v);
+								}
+								}, imm->value);
+
+							totalOffset += idx * static_cast<int64_t>(addr.scale);
+							return "rbp - " + std::to_string(totalOffset);
+						}else
+						{
+							return "rbp - " + std::to_string(totalOffset) + " + " + gen->FormatOperand(*addr.index) + "*" + std::to_string(addr.scale);
+						}
+
+					}
+
+					// Constant-disp-only stack slot (no immediate index)
+					if (addr.disp != 0)
+					{
+						return "rbp - " + std::to_string(totalOffset);
+					}
+				}
+				if (addr.index)
+				{
+					std::string index = gen->FormatOperand(*addr.index);
+					std::string scale = std::to_string(addr.scale);
+					if (addr.scale > 1)
+					{
+						return innerAddr + " + " + index + " * " + scale;
+
+					}
+					return innerAddr + " + " + index;
+				}
+
+				return innerAddr + FormatDisp(addr.disp);
+			}
 			std::string operator()(const MemoryOperand& mem) {
 
 				if (auto label = std::get_if<LabelOperand>(&mem.address->operand))
@@ -614,12 +727,17 @@ private:
 				std::string innerAddr = gen->FormatOperand(*mem.address, OperandSize::Qword);
 				std::string sizeSpecifier = GetSizeSpecifier(size);
 
+				if (!operand->IsSizeSpecified)
+				{
+					return " [" + innerAddr + "]";
+				}
 				// Format nested expression: [rax]
 				return sizeSpecifier + " [" + innerAddr + "]";
+
 			}
 		};
 
-		return std::visit(Visitor{ effectiveSize, this }, op.operand);
+		return std::visit(Visitor{ effectiveSize, this, &op }, op.operand);
 	}
 
 	// Overload taking only 1 parameter

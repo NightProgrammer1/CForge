@@ -1245,6 +1245,7 @@ std::optional<NodeProg> Parser::ParseProgram()
 		{
 			//typedefs
 			std::optional<QualifiedType> baseSpec;
+			NodeStruct* _struct = nullptr;
 			if (IsStructDeclOrDef())
 			{
 				bool constant = false;
@@ -1252,8 +1253,7 @@ std::optional<NodeProg> Parser::ParseProgram()
 				{
 					constant = true;
 				}
-				auto _struct = _allocator->new_object<NodeStruct>(ParseStruct());
-				prog.items.emplace_back(_struct);
+				_struct = _allocator->new_object<NodeStruct>(ParseStruct());
 				
 				auto type = Type::MakeStruct();
 				type->struct_decl = _struct;
@@ -1268,6 +1268,11 @@ std::optional<NodeProg> Parser::ParseProgram()
 				for (auto& decl : decls)
 				{
 					QualifiedType fullType = BuildType(*baseSpec, decl.modifier.get());
+
+					if (fullType.base_type && fullType.base_type->struct_decl)
+					{
+						fullType.base_type->struct_decl->name = decl.name;
+					}
 					RegisterTypedef(decl.name, fullType);
 
 					auto typedefNode = _allocator->new_object<NodeTypedef>(NodeTypedef{
@@ -1276,6 +1281,11 @@ std::optional<NodeProg> Parser::ParseProgram()
 						});
 					prog.items.push_back(NodeTopLevel{ typedefNode });
 				}
+			}
+
+			if (_struct)
+			{
+				prog.items.emplace_back(_struct);
 			}
 			Expect(TokenType::semicolon);
 
@@ -1385,6 +1395,7 @@ NodeBlock Parser::ParseBlock()
 				constant = true;
 			}
 			auto _struct = _allocator->new_object<NodeStruct>(ParseStruct());
+			block.statements.emplace_back(_struct);
 
 			auto type = Type::MakeStruct();
 			type->struct_decl = _struct;
@@ -1393,13 +1404,13 @@ NodeBlock Parser::ParseBlock()
 			if (!Check(TokenType::semicolon)) {
 				auto decls = ParseDeclaratorList();
 				for (const auto& decl : decls) {
-					auto fullType = BuildType(nestedQual, decl.modifier.get());
-					_struct->fields.emplace_back(decl.name, fullType);
+
+					auto stmt = _allocator->new_object<NodeStatement>(*CreateVariableDecl(nestedQual, decl, decl.name, nullptr));
+					block.statements.emplace_back(stmt);
 				}
 			}
 
 			Expect(TokenType::semicolon);
-			block.statements.emplace_back(_struct);
 		}
 		else
 		{

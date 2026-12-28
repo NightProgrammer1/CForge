@@ -1,5 +1,6 @@
 #include "include/fmt/format.h"
 #include <chrono>
+#include <bits/fs_fwd.h>
 
 class ScopedTimer {
 public:
@@ -47,7 +48,7 @@ constexpr const char* COL_STMT = "\x1b[38;5;9m";
 constexpr const char* COL_LIT = "\033[32m"; 
 constexpr const char* COL_OP = "\033[33m"; 
 constexpr const char* COL_TYPE = "\033[35m"; 
-
+constexpr const char* COL_FIELD = "\x1b[38;5;33m";
 void PrintBranch(const std::string& prefix, bool is_last, const std::string& text) {
     std::string branch = is_last ? "└── " : "├── ";
     fmt::print("{}{}{}{}{}\n", COL_TREE, prefix, branch, COL_RESET, text);
@@ -107,12 +108,19 @@ void PrintNode(const NodeExpr* expr, const std::string& prefix, bool is_last) {
         }
 		
 
-    	void operator()(const NodeMemberAccess& access) const {
-			std::string text = fmt::format("{}UnaryExpr{} ({}{}{}){}", COL_EXPR, COL_RESET, COL_OP, ".", COL_RESET, type_suffix);
+		void operator()(const NodeMemberAccess& access) const {
+			auto dot = access.isArrow ? "->" : ".";
+			std::string member = access.resolvedField ? access.resolvedField->name : "<unresolved>";
+			std::string text = fmt::format(
+				"{}Access{} ({}{}{}{}) {}",
+				COL_EXPR, COL_RESET, COL_OP, dot, COL_RESET, member, type_suffix
+			);
 			PrintBranch(prefix, is_last, text);
 
-			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-			PrintNode(access.base, next_prefix, true);
+			if (access.base) {
+				std::string next_prefix = prefix + (is_last ? "     " : "│    ");
+				PrintNode(access.base, next_prefix, true);
+			}
 		}
 		void operator()(const NodeExprTernary& tenary) {
 			std::string text = fmt::format("{}TenaryExpr{}{}", COL_EXPR, COL_RESET, type_suffix);
@@ -148,20 +156,46 @@ void PrintNode(const NodeExpr* expr, const std::string& prefix, bool is_last) {
                 PrintNode(list.values[i], next_prefix, i == list.values.size() - 1);
             }
         }
-        void operator()(const NodeExprArrayAccess& access) const {
-            std::string array_name = "";
-            if (auto name = std::get_if<NodeExprIdent>(&access.array->var)) {
-                array_name = name->name;
-            }
+		void operator()(const NodeExprArrayAccess& access) const {
+			std::string target_label;
+			bool print_base_as_child = false;
 
-            std::string text = fmt::format("{}ArrayAccessExpr{}({}{}{}){}", COL_EXPR, COL_RESET, COL_LIT, array_name, COL_RESET, type_suffix);
-            PrintBranch(prefix, is_last, text);
+			if (!access.array) {
+				target_label = "<null>";
+			}
+			else if (auto ident = std::get_if<NodeExprIdent>(&access.array->var)) {
+				target_label = ident->name;
+			}
+			else if (auto member = std::get_if<NodeMemberAccess>(&access.array->var)) {
+				target_label = member->isArrow ? "->" : ".";
+				if (member->resolvedField) {
+					target_label += member->resolvedField->name;
+				}
+				print_base_as_child = true;
+			}
+			else {
+				target_label = "<expr>";
+				print_base_as_child = true;
+			}
 
-            std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-            for (size_t i = 0; i < access.indices.size(); i++) {
-                PrintNode(access.indices[i], next_prefix, i == access.indices.size() - 1);
-            }
-        }
+			std::string text = fmt::format(
+				"{}ArrayAccessExpr{}({}{}{}){}",
+				COL_EXPR, COL_RESET, COL_LIT, target_label, COL_RESET, type_suffix
+			);
+			PrintBranch(prefix, is_last, text);
+
+			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
+			const size_t child_count = access.indices.size() + (print_base_as_child ? 1 : 0);
+			size_t child_idx = 0;
+
+			if (print_base_as_child && access.array) {
+				PrintNode(access.array, next_prefix, ++child_idx == child_count);
+			}
+
+			for (const auto& idx : access.indices) {
+				PrintNode(idx, next_prefix, ++child_idx == child_count);
+			}
+		}
         
     } visitor{ prefix, is_last, type_suffix };
 
@@ -226,6 +260,24 @@ void PrintFunction(const NodeFunction& func, bool is_last_func)
 
 							std::visit(StmtVisitor{ next_prefix, k == block.statements.size() - 1 }, (*stat)->stat);
 						}
+						else if (auto struct_ = std::get_if<NodeStruct*>(&block.statements[k])) {
+							if (!*struct_) continue;
+							std::string struc = fmt::format(
+								"{}Struct{}: {}{}{}",
+								COL_TYPE, COL_RESET, COL_LIT, (*struct_)->name, COL_RESET
+							);
+							PrintBranch(next_prefix, k == block.statements.size() - 1, struc);
+
+							for (size_t i = 0; i < (*struct_)->fields.size(); i++) {
+								const auto& field = (*struct_)->fields[i];
+								const bool last = (i == (*struct_)->fields.size() - 1);
+								std::string field_def = fmt::format(
+									"{}Field{}: {}{} ({}){}",
+									COL_FIELD, COL_RESET, COL_LIT, field.name, field.type.ToString(), COL_RESET
+								);
+								PrintBranch(next_prefix, last, field_def);
+							}
+						}
 					}
 				}
 				void operator()(const NodeStatementIf& _if) const {
@@ -286,6 +338,25 @@ void PrintFunction(const NodeFunction& func, bool is_last_func)
 			} stmt_visitor{ func_prefix, is_last_stmt };
 			std::visit(stmt_visitor, (*stat)->stat);
 		}
+
+			else if (auto struct_ = std::get_if<NodeStruct*>(&statements[j])) {
+				if (!*struct_) continue;
+				std::string struc = fmt::format(
+					"{}Struct{}: {}{}{}",
+					COL_TYPE, COL_RESET, COL_LIT, (*struct_)->name, COL_RESET
+				);
+				PrintBranch(func_prefix, is_last_stmt, struc);
+
+				for (size_t i = 0; i < (*struct_)->fields.size(); i++) {
+					const auto& field = (*struct_)->fields[i];
+					const bool last = (i == (*struct_)->fields.size() - 1);
+					std::string field_def = fmt::format(
+						"{}Field{}: {}{} ({}){}",
+						COL_FIELD, COL_RESET, COL_LIT, field.name, field.type.ToString(), COL_RESET
+					);
+					PrintBranch(func_prefix, last, field_def);
+				}
+			}
 	}
 }
 
@@ -305,7 +376,16 @@ void PrintAST(const NodeProg& prog) {
 				print_global_space = true;
 			}
 		}
-
+		if (std::holds_alternative<NodeTypedef*>(item.decl)) {
+			if (i == 0 || std::holds_alternative<NodeFunction*>(prog.items[i - 1].decl)) {
+				print_global_space = true;
+			}
+		}
+		if (std::holds_alternative<NodeStruct*>(item.decl)) {
+			if (i == 0 || std::holds_alternative<NodeFunction*>(prog.items[i - 1].decl)) {
+				print_global_space = true;
+			}
+		}
 		if (print_global_space) {
 			bool global_space_is_last = true;
 			for (size_t j = i + 1; j < prog.items.size(); ++j) {
@@ -330,12 +410,39 @@ void PrintAST(const NodeProg& prog) {
 				}
 				PrintFunction(*node, is_last_func);
 			}
+			else if constexpr (std::is_same_v<T, NodeStruct>) {
+				bool is_last_struct = last_item;
+				if (!last_item && std::holds_alternative<NodeFunction*>(prog.items[i + 1].decl)) {
+					is_last_struct = true;
+				}
+				std::string struct_ = fmt::format(
+					"{}Struct{}: {}{}{}",
+					COL_TYPE, COL_RESET, COL_LIT, node->name, COL_RESET
+				);
+				PrintBranch(child_prefix, is_last_struct, struct_);
+
+				std::string next_prefix = child_prefix + (is_last_struct ? "     " : "│    ");
+				for (size_t i = 0; i < node->fields.size(); i++) {
+					const auto& field = node->fields[i];
+					const bool last = (i == node->fields.size() - 1);
+					std::string field_def = fmt::format(
+						"{}Field{}: {}{} ({}){}",
+						COL_FIELD, COL_RESET, COL_LIT, field.name, field.type.ToString(), COL_RESET
+					);
+					PrintBranch(next_prefix, last, field_def);
+				}
+			}
 			else if constexpr (std::is_same_v<T, NodeTypedef>) {
 
+				bool is_last = last_item;
+				if (!last_item && std::holds_alternative<NodeFunction*>(prog.items[i + 1].decl)) {
+					is_last = true;
+				}
 				std::string type_def = fmt::format("{}TypeDef{}: {}{} (type: {}{}{})",
 					COL_RESET, COL_RESET, COL_LIT, node->alias, COL_TYPE, node->targetType.ToString(), COL_RESET);
 
-				PrintBranch("", false, type_def);
+
+				PrintBranch(child_prefix, is_last, type_def);
 
 			}
 			else if constexpr (std::is_same_v<T, NodeStatementVar>) {
@@ -400,16 +507,9 @@ void PrintIRNode(const IRExpr* expr, const std::string& prefix, bool is_last) {
 			std::string text = fmt::format("{}IRExprConst{}: {}{}{}{}", COL_EXPR, COL_RESET, COL_LIT, val_str, COL_RESET, type_suffix);
 			PrintBranch(prefix, is_last, text);
 		}
-		void operator()(const IRExprName& n) const {
-			std::string text = fmt::format("{}IRExprName{}: {}{}{}{}", COL_EXPR, COL_RESET, COL_LIT, n.name, COL_RESET, type_suffix);
-			PrintBranch(prefix, is_last, text);
-		}
+		
 		void operator()(const IRExprTemp& t) const {
 			std::string text = fmt::format("{}IRExprTemp{}: t{}{}{}{}", COL_EXPR, COL_RESET, COL_LIT, t.virtualRegister.id, COL_RESET, type_suffix);
-			PrintBranch(prefix, is_last, text);
-		}
-		void operator()(const IRExprStackObject& s) const {
-			std::string text = fmt::format("{}IRExprStackObject{}: offset {}{}{}{}", COL_EXPR, COL_RESET, COL_LIT, s.id.offset, COL_RESET, type_suffix);
 			PrintBranch(prefix, is_last, text);
 		}
 		void operator()(const IRExprBinop& binop) const {
@@ -427,26 +527,16 @@ void PrintIRNode(const IRExpr* expr, const std::string& prefix, bool is_last) {
 			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
 			PrintIRNode(mem.address, next_prefix, true);
 		}
-		void operator()(const IRExprDereference& deref) const {
-			std::string text = fmt::format("{}IRExprDereference{}{}", COL_EXPR, COL_RESET, type_suffix);
-			PrintBranch(prefix, is_last, text);
-			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-			PrintIRNode(deref.address, next_prefix, true);
-		}
 		void operator()(const IRExprCall& call) const {
 			std::string text = fmt::format("{}IRExprCall{}{}", COL_EXPR, COL_RESET, type_suffix);
 			PrintBranch(prefix, is_last, text);
 			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-			PrintIRNode(call.func, next_prefix, call.args.empty());
+
+			std::string text2 = fmt::format("{}Function{}: {}{}{}{}", COL_EXPR, COL_RESET, COL_LIT, call.func_name, COL_RESET, type_suffix);
+			PrintBranch(next_prefix, is_last, text2);
 			for (size_t i = 0; i < call.args.size(); ++i) {
 				PrintIRNode(call.args[i], next_prefix, i == call.args.size() - 1);
 			}
-		}
-		void operator()(const IRExprESEQ& eseq) const {
-			std::string text = fmt::format("{}IRExprESEQ{}{}", COL_EXPR, COL_RESET, type_suffix);
-			PrintBranch(prefix, is_last, text);
-			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-			PrintIRNode(eseq.expr, next_prefix, true);
 		}
 		void operator()(const IRExprAddressOf& addr) const {
 			std::string text = fmt::format("{}IRExprAddressOf{}{}", COL_EXPR, COL_RESET, type_suffix);
@@ -454,9 +544,9 @@ void PrintIRNode(const IRExpr* expr, const std::string& prefix, bool is_last) {
 			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
 			PrintIRNode(addr.object, next_prefix, true);
 		}
-		void operator()(const IRExprGlobal& global) const {
-			std::string text = fmt::format("{}IRExprGlobal{}: {}{}{}{}", COL_EXPR, COL_RESET, COL_LIT, global.name, COL_RESET, type_suffix);
-			PrintBranch(prefix, is_last, text);
+		void operator()(const IRAddress& global) const {
+			//std::string text = fmt::format("{}IRExprGlobal{}: {}{}{}{}", COL_EXPR, COL_RESET, COL_LIT, global.name, COL_RESET, type_suffix);
+			//PrintBranch(prefix, is_last, text);
 		}
 
 	} visitor{ prefix, is_last, type_suffix };
@@ -500,34 +590,6 @@ void PrintInstruction(const Instruction& ins, const std::string& prefix, bool is
 			PrintBranch(next_prefix, true, fmt::format("{}src:{}", COL_TYPE, COL_RESET));
 			std::string src_prefix = next_prefix + "    ";
 			PrintIRNode(move.src, src_prefix, true);
-		}
-		void operator()(const TACMoveMem& moveMem) const {
-			std::string text = fmt::format("{}TACMoveMem{}", COL_STMT, COL_RESET);
-			PrintBranch(prefix, is_last, text);
-
-			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-
-			PrintBranch(next_prefix, false, fmt::format("{}dst:{}", COL_TYPE, COL_RESET));
-			std::string dst_prefix = next_prefix + "    ";
-			PrintIRNode(moveMem.dst, dst_prefix, true);
-
-			PrintBranch(next_prefix, true, fmt::format("{}src:{}", COL_TYPE, COL_RESET));
-			std::string src_prefix = next_prefix + "    ";
-			PrintIRNode(moveMem.src, src_prefix, true);
-		}
-		void operator()(const TACLoad& load) const {
-			std::string text = fmt::format("{}TACLoad{}", COL_STMT, COL_RESET);
-			PrintBranch(prefix, is_last, text);
-
-			std::string next_prefix = prefix + (is_last ? "     " : "│    ");
-
-			PrintBranch(next_prefix, false, fmt::format("{}dst:{}", COL_TYPE, COL_RESET));
-			std::string dst_prefix = next_prefix + "    ";
-			PrintIRNode(load.dst, dst_prefix, true);
-
-			PrintBranch(next_prefix, true, fmt::format("{}src:{}", COL_TYPE, COL_RESET));
-			std::string src_prefix = next_prefix + "    ";
-			PrintIRNode(load.src, src_prefix, true);
 		}
 		void operator()(const TACAddressOf& addr) const {
 			std::string text = fmt::format("{}TACAddressOf{}", COL_STMT, COL_RESET);
@@ -627,20 +689,7 @@ void PrintProgramTAC(const TACProgram& program) {
 //                                                                                                              //
 //--------------------------------------------------------------------------------------------------------------//
 
-/*
-std::variant<IRExprConst,
-				IRExprName  ,
-				IRExprTemp  ,
-				IRExprStackObject,
-				IRExprBinop ,
-				IRExprMem   ,
-				IRExprDereference,
-				IRExprAddressOf,
-				IRExprCall  ,
-				IRExprESEQ,
-				IRExprGlobal> expr;
-				*/
-//typedef std::variant<TACBinop, TACMove, TACMoveMem, TACLoad, TACAddressOf, TACRelationalCJump, TACCJump, TACJump, TACLabel, TACCall, TACReturn> AnyInstuction;
+
 
 void DumpIRExpr(IRExpr* expr, std::stringstream& _output) {
 	if (!expr) {
@@ -655,16 +704,13 @@ void DumpIRExpr(IRExpr* expr, std::stringstream& _output) {
 			std::visit([this](const auto& v) { _output << v; }, value.data);
 		}
 
-		void operator()(const IRExprName& name) {
-			_output << name.name;
-		}
 
 		void operator()(const IRExprTemp& temp) {
 			_output << "t" << temp.virtualRegister.id;
 		}
 
-		void operator()(const IRExprStackObject& stackObj) {
-			_output << "[ rbp - " << stackObj.id.offset << "]";
+		void operator()(const IRAddress& stackObj) {
+			
 		}
 
 		void operator()(const IRExprBinop& binop) {
@@ -681,15 +727,63 @@ void DumpIRExpr(IRExpr* expr, std::stringstream& _output) {
 		}
 
 		void operator()(const IRExprMem& mem) {
-			_output << "mem[";
-			DumpIRExpr(mem.address, _output);
-			_output << "]";
-		}
+			_output << "[";
 
-		void operator()(const IRExprDereference& deref) {
-			_output << "*(";
-			DumpIRExpr(deref.address, _output);
-			_output << ")";
+			bool isStack = false;
+			int64_t totalOffset = mem.disp;
+
+			if (mem.address) {
+				if (auto addr = std::get_if<IRAddress>(&mem.address->expr)) {
+					if (auto obj = std::get_if<Register::StackObject>(&addr->addr)) {
+						isStack = true;
+						totalOffset = static_cast<int64_t>(obj->offset) -  totalOffset;
+					}
+				}
+			}
+
+			if (isStack) {
+				if (totalOffset >= 0) {
+					_output << "rbp - " << totalOffset;
+				}
+				else {
+					_output << "rbp + " << -totalOffset;
+				}
+			}
+			else if (mem.address) {
+				if (auto addr = std::get_if<IRAddress>(&mem.address->expr)) {
+					if (auto vreg = std::get_if<Register::VReg>(&addr->addr)) {
+						_output << "t" << vreg->id;
+					}
+					else if (auto sym = std::get_if<std::string>(&addr->addr)) {
+						_output << *sym;
+					}
+					else {
+						DumpIRExpr(mem.address, _output);
+					}
+				}
+				else {
+					DumpIRExpr(mem.address, _output);
+				}
+			}
+
+			if (mem.index) {
+				_output << " + ";
+				DumpIRExpr(mem.index, _output);
+				if (mem.scale > 1) {
+					_output << " * " << static_cast<unsigned>(mem.scale);
+				}
+			}
+
+			if (!isStack && mem.disp != 0) {
+				if (mem.disp > 0) {
+					_output << " + " << mem.disp;
+				}
+				else {
+					_output << " - " << -mem.disp;
+				}
+			}
+
+			_output << "]";
 		}
 
 		void operator()(const IRExprAddressOf& addr) {
@@ -703,7 +797,9 @@ void DumpIRExpr(IRExpr* expr, std::stringstream& _output) {
 				DumpIRExpr(call.dst, _output);
 				_output << " = ";
 			}
-			DumpIRExpr(call.func, _output);
+
+			_output << call.func_name;
+
 			_output << "(";
 			for (size_t i = 0; i < call.args.size(); ++i) {
 				if (i > 0) {
@@ -714,15 +810,7 @@ void DumpIRExpr(IRExpr* expr, std::stringstream& _output) {
 			_output << ")";
 		}
 
-		void operator()(const IRExprESEQ& eseq) {
-			_output << "eseq(";
-			DumpIRExpr(eseq.expr, _output);
-			_output << ")";
-		}
 
-		void operator()(const IRExprGlobal& global) {
-			_output << "@" << global.name;
-		}
 	} visitor{ _output };
 
 	std::visit(visitor, expr->expr);
@@ -790,21 +878,6 @@ void DumpInstructions(const std::vector<Instruction*>& ins, std::stringstream& o
 			DumpIRExpr(mov.src, out);
 		}
 
-		void operator()(const TACMoveMem& mem) const {
-			out << "mov [";
-			DumpIRExpr(mem.dst, out);
-			out << "], ";
-			DumpIRExpr(mem.src, out);
-		}
-
-		void operator()(const TACLoad& load) const {
-			out << "mov ";
-			DumpIRExpr(load.dst, out);
-			out << ", [";
-			DumpIRExpr(load.src, out);
-			out << "]";
-		}
-
 		void operator()(const TACAddressOf& addr) const {
 			out << "lea ";
 			DumpIRExpr(addr.dst, out);
@@ -835,7 +908,6 @@ void DumpInstructions(const std::vector<Instruction*>& ins, std::stringstream& o
 			DumpIRExpr(cj.cond, out);
 			out << ", " << cj.labelFalse;
 		}
-
 		void operator()(const TACJump& jmp) const {
 			out << "jmp " << jmp.label;
 		}

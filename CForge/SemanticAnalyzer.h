@@ -59,6 +59,17 @@ private:
 	bool IsAssignable(const QualifiedType& dest, NodeExpr& src);
 	bool IsAssignable(const QualifiedType& destType, const QualifiedType& srcType);
 
+	static QualifiedType SliceArrayType(QualifiedType type, size_t consumedDims)
+	{
+		while (consumedDims > 0 && TypeInfo::IsArray(type)) {
+			if (!type.base_type || !type.base_type->element) {
+				break;
+			}
+			type = type.base_type->element;
+			--consumedDims;
+		}
+		return type;
+	}
 
 	SymbolTable symbols;
 	std::optional<std::string> currentFunctionName;

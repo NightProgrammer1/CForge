@@ -4,7 +4,7 @@
 void IRConstantFolder::FoldConstants(bool optimize) {
 
 	if (optimize) {
-		for (auto& function : program.functions) {
+		for (auto& function : program->functions) {
 
 			for (auto& block : function.blocks) {
 				nextVN = 1;
@@ -15,6 +15,7 @@ void IRConstantFolder::FoldConstants(bool optimize) {
 				vnTable.clear();
 				deadInstructions.clear();
 				adressToVN.clear();
+				stackConsts.clear();
 				for (auto& ins : block.ins) {
 					FoldInstruction(ins);
 					if (!deadInstructions.contains(ins)) {
@@ -113,13 +114,6 @@ void IRConstantFolder::FoldInstruction(Instruction* ins) {
 			//deadInstructions.insert(ins); TODO: add cross block analysis to remove dead moves
 		}
 	}
-	else if (auto move = std::get_if<TACMoveMem>(&ins->expr)) {
-		if (!move->dst || !move->src) return;
-
-		if (auto foldedSrc = FoldExpr(move->src)) {
-			move->src = foldedSrc;
-		}
-	}
 	else if (auto call = std::get_if<TACCall>(&ins->expr)) {
 		if (!call->dst) return;
 
@@ -188,29 +182,31 @@ size_t IRConstantFolder::GetOrCreateVN(IRExpr* expr) {
 		constToVN.emplace(key, vn);
 		return vn;
 	}
-	else if (auto temp = std::get_if<IRExprTemp>(&expr->expr)) {
-		auto id = temp->virtualRegister.id;
-		if (auto it = tempToVN.find(id); it != tempToVN.end()) {
-			return it->second;
-		}
+	else if (auto addr = std::get_if<IRAddress>(&expr->expr)) {
 
-		size_t vn = nextVN++;
-		EnsureVNTableSize(vn);
-		tempToVN.emplace(id, vn);
-		if (!vnTable[vn].leader.has_value()) {
-			vnTable[vn].leader = *temp;
-		}
-		return vn;
-	}
-	else if (auto stackObj = std::get_if<IRExprStackObject>(&expr->expr)) {
-		auto id = stackObj->id.id;
-		if (auto it = stackObjectToVN.find(id); it != stackObjectToVN.end()) {
-			return it->second;
-		}
+		if (auto stackObj = std::get_if<Register::StackObject>(&addr->addr)) {
+			auto id = stackObj->id;
+			if (auto it = stackObjectToVN.find(id); it != stackObjectToVN.end()) {
+				return it->second;
+			}
 
-		size_t vn = nextVN++;
-		stackObjectToVN.emplace(id, vn);
-		return vn;
+			size_t vn = nextVN++;
+			stackObjectToVN.emplace(id, vn);
+			return vn;
+		}
+		if (auto vreg = std::get_if<Register::VReg>(&addr->addr)) {
+			auto id = vreg->id;
+			if (auto it = tempToVN.find(id); it != tempToVN.end()) {
+				return it->second;
+			}
+			size_t vn = nextVN++;
+			EnsureVNTableSize(vn);
+			tempToVN.emplace(id, vn);
+			if (!vnTable[vn].leader.has_value()) {
+				vnTable[vn].leader = IRExprTemp{ *vreg };
+			}
+			return vn;
+		}
 	}
 	else if (auto mem = std::get_if<IRExprMem>(&expr->expr)) {
 		size_t addrVN = GetOrCreateVN(mem->address);
@@ -296,8 +292,7 @@ void IRConstantFolder::AnalyzeInstruction(Instruction* ins) {
 		bool hasMemOperand =
 			std::holds_alternative<IRExprMem>(bin->left->expr) ||
 			std::holds_alternative<IRExprMem>(bin->right->expr) ||
-			std::holds_alternative<IRExprStackObject>(bin->left->expr) ||
-			std::holds_alternative<IRExprStackObject>(bin->right->expr);
+			std::holds_alternative<IRAddress>(bin->left->expr);
 
 		if (!hasMemOperand) {
 			auto key = ExprKey{ keyL, *binaryOp, keyR };
@@ -382,7 +377,14 @@ void IRConstantFolder::AnalyzeInstruction(Instruction* ins) {
 				}
 			}
 		}
-
+		else if (auto query = TryGetStackSlot(move->src, move->src->type.Size())) {
+			if (query->exact) {
+				auto it = stackConsts.find(query->key);
+				if (it != stackConsts.end()) {
+					move->src = _allocator->new_object<IRExpr>(it->second, move->src->type);
+				}
+			}
+		}
 		if (auto* dstTemp = std::get_if<IRExprTemp>(&move->dst->expr)) {
 			tempToVN[dstTemp->virtualRegister.id] = vnSrc;
 			auto& leader = vnTable[vnSrc].leader;
@@ -390,8 +392,27 @@ void IRConstantFolder::AnalyzeInstruction(Instruction* ins) {
 				leader = *dstTemp;
 			}
 		}
+
+		if (std::holds_alternative<IRExprMem>(move->dst->expr)) {
+			auto dstQuery = TryGetStackSlot(move->dst, move->dst->type.Size());
+			if (!dstQuery.has_value()) {
+				// Pointer or global store: conservative flush
+				stackConsts.clear();
+			}
+			else if (!dstQuery->exact) {
+				// Dynamic index on stack: invalidate that object's range (or flush all)
+			}
+			else {
+				InvalidateRange(dstQuery->key.offset, dstQuery->key.size);
+				if (auto* constSrc = std::get_if<IRExprConst>(&move->src->expr)) {
+					stackConsts[dstQuery->key] = *constSrc;
+				}
+			}
+		}
 	}
 	else if (auto address = std::get_if<TACAddressOf>(&ins->expr)) {
+		stackConsts.clear();
+
 		if (!address->dst || !address->object) return;
 
 		size_t vnObj = GetOrCreateVN(address->object);
@@ -409,127 +430,9 @@ void IRConstantFolder::AnalyzeInstruction(Instruction* ins) {
 			}
 		}
 	}
-	else if (auto load = std::get_if<TACLoad>(&ins->expr)) {
-		if (!load->src || !load->dst) return;
-		if (deadInstructions.contains(ins)) return;
-
-		size_t addrVN = GetOrCreateVN(load->src);
-		EnsureVNTableSize(addrVN);
-
-		// Rewrite address operand to its leader temp if one exists
-		if (auto* srcTemp = std::get_if<IRExprTemp>(&load->src->expr)) {
-			if (addrVN != 0 && vnTable[addrVN].leader.has_value()) {
-				const IRExprTemp& leaderTemp = *vnTable[addrVN].leader;
-				if (leaderTemp.virtualRegister.id != srcTemp->virtualRegister.id) {
-					load->src = _allocator->new_object<IRExpr>(leaderTemp, load->src->type);
-				}
-			}
-		}
-
-		auto* dstTemp = std::get_if<IRExprTemp>(&load->dst->expr);
-
-		// Check if we have a locally forwarded value VN for this address VN
-		if (auto it = adressToVN.find(addrVN); it != adressToVN.end()) {
-			size_t valVN = it->second;
-			EnsureVNTableSize(valVN);
-			auto& valInfo = vnTable[valVN];
-
-			if (valInfo.constant != nullptr) {
-				auto* constExpr = _allocator->new_object<IRExpr>(*(valInfo.constant), load->dst->type);
-				ins->expr = TACMove{ load->dst, constExpr };
-				if (dstTemp) {
-					tempToVN[dstTemp->virtualRegister.id] = valVN;
-				}
-				deadInstructions.insert(ins);
-				return;
-			}
-
-			if (!valInfo.leader.has_value()) {
-				if (dstTemp) {
-					tempToVN[dstTemp->virtualRegister.id] = valVN;
-					valInfo.leader = *dstTemp;
-				}
-				return;
-			}
-
-			const IRExprTemp& leaderTemp = *valInfo.leader;
-			if (dstTemp) {
-				tempToVN[dstTemp->virtualRegister.id] = valVN;
-				if (dstTemp->virtualRegister.id == leaderTemp.virtualRegister.id) {
-					deadInstructions.insert(ins);
-					return;
-				}
-			}
-			ins->expr = TACMove{
-				load->dst,
-				_allocator->new_object<IRExpr>(leaderTemp, load->dst->type)
-			};
-			return;
-		}
-
-		// Normal load: assign/record VN for destination temp
-		if (dstTemp) {
-			size_t vnDst = GetOrCreateVN(load->dst);
-			EnsureVNTableSize(vnDst);
-			tempToVN[dstTemp->virtualRegister.id] = vnDst;
-			if (!vnTable[vnDst].leader.has_value()) {
-				vnTable[vnDst].leader = *dstTemp;
-			}
-		}
-	}
-	else if (auto move = std::get_if<TACMoveMem>(&ins->expr)) {
-		if (!move->src || !move->dst) return;
-
-		size_t vnSrc = GetOrCreateVN(move->src);
-		if (vnSrc != 0) {
-			EnsureVNTableSize(vnSrc);
-
-			if (auto* srcConst = std::get_if<IRExprConst>(&move->src->expr)) {
-				if (vnTable[vnSrc].constant == nullptr) {
-					vnTable[vnSrc].constant = srcConst;
-				}
-			}
-			else if (auto* srcTemp = std::get_if<IRExprTemp>(&move->src->expr)) {
-				if (vnTable[vnSrc].leader.has_value()) {
-					const IRExprTemp& leaderTemp = *vnTable[vnSrc].leader;
-					if (leaderTemp.virtualRegister.id != srcTemp->virtualRegister.id) {
-						move->src = _allocator->new_object<IRExpr>(leaderTemp, move->src->type);
-						vnSrc = GetOrCreateVN(move->src);
-						if (vnSrc != 0) {
-							EnsureVNTableSize(vnSrc);
-						}
-					}
-				}
-			}
-		}
-
-		size_t vnDst = GetOrCreateVN(move->dst);
-		if (vnDst != 0) {
-			EnsureVNTableSize(vnDst);
-
-			if (auto* dstTemp = std::get_if<IRExprTemp>(&move->dst->expr)) {
-				if (vnTable[vnDst].leader.has_value()) {
-					const IRExprTemp& leaderTemp = *vnTable[vnDst].leader;
-					if (leaderTemp.virtualRegister.id != dstTemp->virtualRegister.id) {
-						move->dst = _allocator->new_object<IRExpr>(leaderTemp, move->dst->type);
-						vnDst = GetOrCreateVN(move->dst);
-						if (vnDst != 0) {
-							EnsureVNTableSize(vnDst);
-						}
-					}
-				}
-			}
-
-			// Without alias analysis, a store may alias other tracked addresses.
-			adressToVN.clear();
-			if (vnDst != 0 && vnSrc != 0) {
-				adressToVN[vnDst] = vnSrc;
-			}
-		}
-		}
 	else if (auto call = std::get_if<TACCall>(&ins->expr)) {
 		adressToVN.clear();
-
+		stackConsts.clear();
 		for (auto& arg : call->args) {
 			if (!arg) continue;
 			size_t vnSrc = GetOrCreateVN(arg);
@@ -559,8 +462,8 @@ void IRConstantFolder::AnalyzeInstruction(Instruction* ins) {
 	else if (auto jump = std::get_if<TACRelationalCJump>(&ins->expr))
 	{
 		if (!jump->left || !jump->right) return;
-		int a = 5;
 	}
+	
 
 }
 

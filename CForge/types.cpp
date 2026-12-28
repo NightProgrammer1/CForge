@@ -3,6 +3,50 @@
 #include "ASTTypes.h"
 
 
+std::string Type::ToString() const {
+	std::string sign_prefix = "";
+	if (!is_signed && (kind == Type::Kind::Int || kind == Type::Kind::Short || kind == Type::Kind::Char)) {
+		sign_prefix = "unsigned ";
+	}
+
+	switch (kind)
+	{
+	case Type::Kind::Char:
+		return sign_prefix + "char";
+	case Type::Kind::Int:
+		return sign_prefix + "int";
+	case Type::Kind::Long:
+		return sign_prefix + "long";
+	case Type::Kind::LongLong:
+		return sign_prefix + "long long";
+	case Type::Kind::Short:
+		return sign_prefix + "short";
+	case Type::Kind::Bool:
+		return "bool";
+	case Type::Kind::Float:
+		return "float";
+	case Type::Kind::Double:
+		return "double";
+	case Type::Kind::Void:
+		return "void";
+	case Type::Kind::Pointer:
+		if (element.base_type)
+			return element.ToString() + "*";
+		return "void*";
+	case Type::Kind::Array:
+		if (element.base_type)
+			return element.ToString() + "[" + std::to_string(array_size) + "]";
+		return "unknown[]";
+	case Type::Kind::Struct:
+		if (struct_decl)
+		{
+			return "Struct " + struct_decl->name;
+		}
+	}
+	return "unknown";
+}
+
+
 size_t Type::Size() const
 {
 	switch (kind)

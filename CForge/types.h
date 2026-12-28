@@ -178,46 +178,6 @@ inline size_t QualifiedType::Size() const {
 	return base_type->Size();
 }
 
-inline std::string Type::ToString() const {
-	std::string sign_prefix = "";
-	if (!is_signed && (kind == Type::Kind::Int || kind == Type::Kind::Short || kind == Type::Kind::Char)) {
-		sign_prefix = "unsigned ";
-	}
-
-	switch (kind)
-	{
-	case Type::Kind::Char:
-		return sign_prefix + "char";
-	case Type::Kind::Int:
-		return sign_prefix + "int";
-	case Type::Kind::Long:
-		return sign_prefix + "long";
-	case Type::Kind::LongLong:
-		return sign_prefix + "long long";
-	case Type::Kind::Short:
-		return sign_prefix + "short";
-	case Type::Kind::Bool:
-		return "bool";
-	case Type::Kind::Float:
-		return "float";
-	case Type::Kind::Double:
-		return "double";
-	case Type::Kind::Void:
-		return "void";
-	case Type::Kind::Pointer:
-		if (element.base_type)
-			return element.ToString() + "*";
-		return "void*";
-	case Type::Kind::Array:
-		if (element.base_type)
-			return element.ToString() + "[" + std::to_string(array_size) + "]";
-		return "unknown[]";
-
-	}
-	return "unknown";
-}
-
-
 
 
 inline QualifiedType QualifiedType::MakePointer(const QualifiedType& target, const Modifier& mod = {}) {
@@ -362,14 +322,14 @@ struct ConstValue {
 	};
 	using Scalar = std::variant<
 		bool,          // 1-bit boolean (true / false)
-		int8_t,        // Signed 8-bit integer   (signed char)
-		uint8_t,       // Unsigned 8-bit integer (unsigned char)
-		int16_t,       // Signed 16-bit integer  (short)
-		uint16_t,      // Unsigned 16-bit integer(unsigned short)
-		int32_t,       // Signed 32-bit integer  (int)
-		uint32_t,      // Unsigned 32-bit integer(unsigned int)
-		int64_t,       // Signed 64-bit integer  (long / long long on x86-64 Linux)
-		uint64_t,      // Unsigned 64-bit integer(unsigned long / unsigned long long)
+		std::int8_t,        // Signed 8-bit integer   (signed char)
+		std::uint8_t,       // Unsigned 8-bit integer (unsigned char)
+		std::int16_t,       // Signed 16-bit integer  (short)
+		std::uint16_t,      // Unsigned 16-bit integer(unsigned short)
+		std::int32_t,       // Signed 32-bit integer  (int)
+		std::uint32_t,      // Unsigned 32-bit integer(unsigned int)
+		std::int64_t,       // Signed 64-bit integer  (long / long long on x86-64 Linux)
+		std::uint64_t,      // Unsigned 64-bit integer(unsigned long / unsigned long long)
 		float,         // 32-bit single-precision float
 		double         // 64-bit double-precision float
 	>;

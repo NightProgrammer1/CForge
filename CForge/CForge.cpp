@@ -192,10 +192,10 @@ int main(int argc, char* argv[])
 			auto folder = ConstantFolder(exitNode.value(), genericAlloc);
 			folder.FoldProgram(enable_optimization);
 			// --- IR LOWERING & CODEGEN ---
-			IRLowering lowerer(exitNode.value(), genericAlloc);
+			IRLowering lowerer(&exitNode.value(), genericAlloc);
 			auto ir = lowerer.Lower();
 
-			TACLowering tac(ir, genericAlloc);
+			TACLowering tac(&ir, genericAlloc);
 			auto tacInstructions = tac.Lower();
 
 
@@ -212,8 +212,8 @@ int main(int argc, char* argv[])
 			BasicBlockBuilder builder(tacInstructions, arena);
 			auto cfg = builder.Create();
 
-			IRConstantFolder constantFolder(cfg, genericAlloc);
-			constantFolder.FoldConstants(enable_optimization);
+			IRConstantFolder constantFolder(&cfg, genericAlloc);
+			constantFolder.FoldConstants(true);
 
 			namespace fs = std::filesystem;
 

@@ -318,6 +318,11 @@ QualifiedType SemanticAnalyzer::AnalyzeExpression(NodeExpr* expr)
 				// Handle Array Decay if currentType is an array lvalue
 				if (TypeInfo::IsArray(currentType)) {
 					currentType = currentType.base_type->element;
+
+					const size_t totalDimensions = TypeInfo::GetArrayDimensions(access.array->type).size();
+					const QualifiedType resultType = (access.indices.size() < totalDimensions)
+						? SliceArrayType(access.array->type, access.indices.size())
+						: currentType;
 				}
 				// Handle Pointer Subscripting (e.g., ptr[i])
 				else if (TypeInfo::IsPointer(currentType)) {
